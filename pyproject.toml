@@ -1,0 +1,17 @@
+[project]
+name = "order-fulfillment-service"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "florianb", email = "flbodevtools@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+order-fulfillment-service = "order_fulfillment_service:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
