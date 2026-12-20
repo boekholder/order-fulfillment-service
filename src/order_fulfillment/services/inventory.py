@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+
+from order_fulfillment.domain.common import Clock, IdGenerator
+from order_fulfillment.domain.inventory import (
+    DuplicateReservationError,
+    DuplicateWarehouseError,
+    InvalidReservationRequestError,
+    RequestedItem,
+    Reservation,
+    ReservationNotFoundError,
+    StockLevel,
+    UnknownWarehouseError,
+    Warehouse,
+    allocate,
+    requested_quantities,
+    require_positive_quantity,
+    require_sku,
+)
+from order_fulfillment.domain.inventory import events as inventory_events
+from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.inventory import ReservationRepository, StockRepository, WarehouseRepository
+from order_fulfillment.persistence.outbox import OutboxRepository
+
+DEFAULT_RESERVATION_TTL = timedelta(minutes=15)
+
+
+class InventoryService:
+    """Use cases around warehouses, stock and reservations. Each public method is one transaction."""
+
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        clock: Clock,
+        ids: IdGenerator,
+        reservation_ttl: timedelta = DEFAULT_RESERVATION_TTL,
+    ) -> None:
+        if reservation_ttl <= timedelta(0):
+            raise ValueError("reservation_ttl must be positive")
+        self._connection = connection
+        self._clock = clock
+        self._ids = ids
+        self._reservation_ttl = reservation_ttl
+        self._warehouses = WarehouseRepository(connection)
+        self._stock = StockRepository(connection)
+        self._reservations = ReservationRepository(connection)
+        self._outbox = OutboxRepository(connection)
+
+    def add_warehouse(self, code: str, name: str, priority: int) -> Warehouse:
+        warehouse = Warehouse(code, name, priority)
+        with transaction(self._connection):
+            if self._warehouses.get(code) is not None:
+                raise DuplicateWarehouseError(code)
+            self._warehouses.add(warehouse)
+        return warehouse
+
+    def list_warehouses(self) -> list[Warehouse]:
+        return self._warehouses.list_all()
+
+    def receive_stock(self, warehouse_code: str, sku: str, quantity: int) -> StockLevel:
+        require_sku(sku)
+        require_positive_quantity(quantity)
+        with transaction(self._connection):
+            if self._warehouses.get(warehouse_code) is None:
+                raise UnknownWarehouseError(warehouse_code)
+            self._stock.add_on_hand(warehouse_code, sku, quantity)
+            level = self._stock.get(warehouse_code, sku)
+            assert level is not None
+            self._outbox.append(inventory_events.stock_received(level, quantity, self._clock.now()))
+        return level
+
+    def stock_levels(self, sku: str) -> list[StockLevel]:
+        require_sku(sku)
+        return self._stock.levels_for_sku(sku)
+
+    def reserve(self, order_ref: str, items: Sequence[RequestedItem]) -> Reservation:
+        """Reserves stock for an order. Reservations that are due expire first, so their stock counts again."""
+        if not order_ref.strip():
+            raise InvalidReservationRequestError("order_ref must not be empty")
+        requested = requested_quantities(items)
+        now = self._clock.now()
+        with transaction(self._connection):
+            self._expire_due(now)
+            if self._reservations.active_for_order(order_ref) is not None:
+                raise DuplicateReservationError(order_ref)
+            lines = allocate(requested, self._stock.candidates_for(requested.keys()))
+            for line in lines:
+                self._stock.reserve(line.warehouse_code, line.sku, line.quantity)
+            reservation = Reservation.create(self._ids.new_id(), order_ref, lines, now, self._reservation_ttl)
+            self._reservations.add(reservation)
+            self._outbox.append(inventory_events.stock_reserved(reservation))
+        return reservation
+
+    def get_reservation(self, reservation_id: str) -> Reservation:
+        reservation = self._reservations.get(reservation_id)
+        if reservation is None:
+            raise ReservationNotFoundError(reservation_id)
+        return reservation
+
+    def release(self, reservation_id: str) -> Reservation:
+        """Gives reserved stock back, e.g. when an order is cancelled before shipping."""
+        now = self._clock.now()
+        with transaction(self._connection):
+            released = self.get_reservation(reservation_id).release()
+            for line in released.lines:
+                self._stock.release(line.warehouse_code, line.sku, line.quantity)
+            self._reservations.update_status(released)
+            self._outbox.append(inventory_events.reservation_released(released, now))
+        return released
+
+    def fulfill(self, reservation_id: str) -> Reservation:
+        """Takes reserved units out of stock when they leave the warehouse."""
+        now = self._clock.now()
+        with transaction(self._connection):
+            fulfilled = self.get_reservation(reservation_id).fulfill(now)
+            for line in fulfilled.lines:
+                self._stock.consume(line.warehouse_code, line.sku, line.quantity)
+            self._reservations.update_status(fulfilled)
+            self._outbox.append(inventory_events.reservation_fulfilled(fulfilled, now))
+        return fulfilled
+
+    def expire_due_reservations(self) -> list[Reservation]:
+        with transaction(self._connection):
+            return self._expire_due(self._clock.now())
+
+    def _expire_due(self, now: datetime) -> list[Reservation]:
+        expired: list[Reservation] = []
+        for reservation in self._reservations.due_for_expiry(now):
+            ended = reservation.expire(now)
+            for line in ended.lines:
+                self._stock.release(line.warehouse_code, line.sku, line.quantity)
+            self._reservations.update_status(ended)
+            self._outbox.append(inventory_events.reservation_expired(ended, now))
+            expired.append(ended)
+        return expired
