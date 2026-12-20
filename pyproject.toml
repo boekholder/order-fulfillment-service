@@ -20,7 +20,7 @@ module-name = "order_fulfillment"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
+    "httpx2>=2.18.1",
     "hypothesis>=6.177.1",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
