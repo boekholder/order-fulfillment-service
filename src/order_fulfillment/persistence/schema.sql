@@ -103,3 +103,54 @@ CREATE TABLE IF NOT EXISTS bundle_components (
 );
 
 CREATE INDEX IF NOT EXISTS ix_bundle_components_component ON bundle_components (component_sku);
+
+CREATE TABLE IF NOT EXISTS price_lists (
+    code        TEXT    PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    currency    TEXT    NOT NULL,
+    priority    INTEGER NOT NULL CHECK (priority >= 0),
+    valid_from  TEXT    NOT NULL,
+    valid_until TEXT,
+    CHECK (valid_until IS NULL OR valid_until > valid_from)
+);
+
+CREATE TABLE IF NOT EXISTS prices (
+    price_list_code  TEXT    NOT NULL REFERENCES price_lists (code),
+    sku              TEXT    NOT NULL,
+    unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+    PRIMARY KEY (price_list_code, sku)
+);
+
+CREATE INDEX IF NOT EXISTS ix_prices_sku ON prices (sku);
+
+CREATE TABLE IF NOT EXISTS tax_rates (
+    category_code TEXT    PRIMARY KEY REFERENCES categories (code),
+    rate_bp       INTEGER NOT NULL CHECK (rate_bp BETWEEN 0 AND 10000)
+);
+
+CREATE TABLE IF NOT EXISTS exchange_rates (
+    source_currency TEXT NOT NULL,
+    target_currency TEXT NOT NULL,
+    rate            TEXT NOT NULL,
+    PRIMARY KEY (source_currency, target_currency),
+    CHECK (source_currency <> target_currency)
+);
+
+CREATE TABLE IF NOT EXISTS discount_rules (
+    code               TEXT    PRIMARY KEY,
+    name               TEXT    NOT NULL,
+    scope              TEXT    NOT NULL CHECK (scope IN ('ITEM', 'CATEGORY', 'ORDER')),
+    kind               TEXT    NOT NULL CHECK (kind IN ('PERCENTAGE', 'FIXED_AMOUNT')),
+    target             TEXT,
+    percent_bp         INTEGER,
+    amount_cents       INTEGER,
+    currency           TEXT,
+    priority           INTEGER NOT NULL CHECK (priority >= 0),
+    exclusive          INTEGER NOT NULL CHECK (exclusive IN (0, 1)),
+    min_quantity       INTEGER NOT NULL CHECK (min_quantity >= 1),
+    min_subtotal_cents INTEGER,
+    coupon_code        TEXT    UNIQUE,
+    valid_from         TEXT    NOT NULL,
+    valid_until        TEXT,
+    CHECK (valid_until IS NULL OR valid_until > valid_from)
+);
