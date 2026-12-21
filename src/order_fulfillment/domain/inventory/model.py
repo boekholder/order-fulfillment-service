@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
+from order_fulfillment.domain.common.sku import is_valid_sku
 from order_fulfillment.domain.inventory.errors import (
     InvalidQuantityError,
     InvalidReservationRequestError,
@@ -16,11 +17,10 @@ from order_fulfillment.domain.inventory.errors import (
 )
 
 _WAREHOUSE_CODE = re.compile(r"[A-Z0-9][A-Z0-9-]*")
-_SKU = re.compile(r"[A-Z0-9][A-Z0-9-]*")
 
 
 def require_sku(sku: str) -> str:
-    if not _SKU.fullmatch(sku):
+    if not is_valid_sku(sku):
         raise InvalidSkuError(f"invalid sku: {sku!r}")
     return sku
 

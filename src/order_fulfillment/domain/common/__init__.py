@@ -9,6 +9,7 @@ from order_fulfillment.domain.common.errors import (
 from order_fulfillment.domain.common.events import DomainEvent, JsonValue
 from order_fulfillment.domain.common.ids import IdGenerator, RandomIdGenerator, SequentialIdGenerator
 from order_fulfillment.domain.common.money import Money, Rounding, sum_money
+from order_fulfillment.domain.common.sku import is_valid_sku
 
 __all__ = [
     "Clock",
@@ -26,5 +27,6 @@ __all__ = [
     "Rounding",
     "SequentialIdGenerator",
     "SystemClock",
+    "is_valid_sku",
     "sum_money",
 ]

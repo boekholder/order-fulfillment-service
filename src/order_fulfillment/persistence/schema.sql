@@ -44,3 +44,62 @@ CREATE TABLE IF NOT EXISTS reservation_lines (
     quantity       INTEGER NOT NULL CHECK (quantity > 0),
     PRIMARY KEY (reservation_id, line_no)
 );
+
+CREATE TABLE IF NOT EXISTS categories (
+    code        TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    parent_code TEXT REFERENCES categories (code),
+    CHECK (parent_code IS NULL OR parent_code <> code)
+);
+
+CREATE TABLE IF NOT EXISTS products (
+    code          TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    category_code TEXT NOT NULL REFERENCES categories (code)
+);
+
+CREATE TABLE IF NOT EXISTS product_attributes (
+    product_code TEXT    NOT NULL REFERENCES products (code),
+    position     INTEGER NOT NULL,
+    name         TEXT    NOT NULL,
+    PRIMARY KEY (product_code, position),
+    UNIQUE (product_code, name)
+);
+
+CREATE TABLE IF NOT EXISTS variants (
+    sku          TEXT    PRIMARY KEY,
+    product_code TEXT    NOT NULL REFERENCES products (code),
+    weight_grams INTEGER NOT NULL CHECK (weight_grams > 0),
+    length_mm    INTEGER NOT NULL CHECK (length_mm > 0),
+    width_mm     INTEGER NOT NULL CHECK (width_mm > 0),
+    height_mm    INTEGER NOT NULL CHECK (height_mm > 0),
+    active       INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+);
+
+CREATE INDEX IF NOT EXISTS ix_variants_product ON variants (product_code);
+
+CREATE TABLE IF NOT EXISTS variant_attributes (
+    sku      TEXT    NOT NULL REFERENCES variants (sku),
+    position INTEGER NOT NULL,
+    name     TEXT    NOT NULL,
+    value    TEXT    NOT NULL,
+    PRIMARY KEY (sku, position)
+);
+
+CREATE TABLE IF NOT EXISTS bundles (
+    sku           TEXT    PRIMARY KEY,
+    name          TEXT    NOT NULL,
+    category_code TEXT    NOT NULL REFERENCES categories (code),
+    active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS bundle_components (
+    bundle_sku    TEXT    NOT NULL REFERENCES bundles (sku),
+    line_no       INTEGER NOT NULL,
+    component_sku TEXT    NOT NULL,
+    quantity      INTEGER NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (bundle_sku, line_no),
+    UNIQUE (bundle_sku, component_sku)
+);
+
+CREATE INDEX IF NOT EXISTS ix_bundle_components_component ON bundle_components (component_sku);
