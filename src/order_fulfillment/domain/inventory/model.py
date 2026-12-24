@@ -125,8 +125,6 @@ class Reservation:
             raise InvalidReservationRequestError("order_ref must not be empty")
         if not lines:
             raise InvalidReservationRequestError("a reservation needs at least one line")
-        if ttl <= timedelta(0):
-            raise ValueError("ttl must be positive")
         return cls(reservation_id, order_ref, ReservationStatus.ACTIVE, tuple(lines), now, now + ttl)
 
     def total_quantity(self, sku: str) -> int:

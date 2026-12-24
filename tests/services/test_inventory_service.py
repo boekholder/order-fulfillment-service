@@ -235,11 +235,17 @@ class TestReserve:
         assert level(service, "BER", "CHAIR").reserved == 3
 
     @pytest.mark.parametrize("order_ref", ["", "   "])
-    def test_reserve_rejects_blank_order_ref(
+    def test_reserve_raises_invalid_request_and_reserves_nothing_when_order_ref_is_blank(
         self, connection: sqlite3.Connection, clock: FixedClock, order_ref: str
     ) -> None:
+        service = stocked_service(connection, clock)
+        events_before = outbox_types(connection)
+
         with pytest.raises(InvalidReservationRequestError):
-            stocked_service(connection, clock).reserve(order_ref, items(CHAIR=2))
+            service.reserve(order_ref, items(CHAIR=2))
+
+        assert level(service, "BER", "CHAIR") == StockLevel("BER", "CHAIR", on_hand=6, reserved=0)
+        assert outbox_types(connection) == events_before
 
     def test_reserve_rejects_request_without_items(self, connection: sqlite3.Connection, clock: FixedClock) -> None:
         with pytest.raises(InvalidReservationRequestError):

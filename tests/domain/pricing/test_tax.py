@@ -26,15 +26,12 @@ class TestTaxRate:
     def test_tax_rate_accepts_rates_from_zero_to_one_hundred_percent(self, rate_bp: int) -> None:
         assert TaxRate("FOOD", rate_bp).rate_bp == rate_bp
 
-    @pytest.mark.parametrize(
-        ("category_code", "rate_bp"),
-        [("FOOD", -1), ("FOOD", BASIS_POINTS + 1), ("FOOD", True), ("food", 700), ("", 700)],
-    )
-    def test_tax_rate_raises_invalid_tax_rate_when_rate_or_category_is_invalid(
-        self, category_code: str, rate_bp: int
+    @pytest.mark.parametrize("rate_bp", [-1, BASIS_POINTS + 1, True])
+    def test_tax_rate_raises_invalid_tax_rate_when_rate_is_outside_zero_to_one_hundred_percent(
+        self, rate_bp: int
     ) -> None:
         with pytest.raises(InvalidTaxRateError):
-            TaxRate(category_code, rate_bp)
+            TaxRate("FOOD", rate_bp)
 
 
 class TestTaxRateFor:

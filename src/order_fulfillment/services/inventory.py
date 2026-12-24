@@ -8,7 +8,6 @@ from order_fulfillment.domain.common import Clock, IdGenerator
 from order_fulfillment.domain.inventory import (
     DuplicateReservationError,
     DuplicateWarehouseError,
-    InvalidReservationRequestError,
     RequestedItem,
     Reservation,
     ReservationNotFoundError,
@@ -84,8 +83,6 @@ class InventoryService:
     def reserve_within_transaction(self, order_ref: str, items: Sequence[RequestedItem]) -> Reservation:
         """Like ``reserve``, but as part of a transaction the caller has already opened and will end."""
         self._require_transaction()
-        if not order_ref.strip():
-            raise InvalidReservationRequestError("order_ref must not be empty")
         requested = requested_quantities(items)
         now = self._clock.now()
         self._expire_due(now)

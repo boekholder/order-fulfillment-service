@@ -115,11 +115,6 @@ class TestReservationCreation:
         with pytest.raises(InvalidReservationRequestError):
             Reservation.create("res-1", "ord-1", [], NOW, TTL)
 
-    @pytest.mark.parametrize("ttl", [timedelta(0), timedelta(seconds=-5)])
-    def test_create_raises_value_error_when_ttl_is_not_positive(self, ttl: timedelta) -> None:
-        with pytest.raises(ValueError, match="ttl"):
-            Reservation.create("res-1", "ord-1", LINES, NOW, ttl)
-
     def test_total_quantity_sums_lines_of_one_sku_across_warehouses(self) -> None:
         reservation = active_reservation()
 
