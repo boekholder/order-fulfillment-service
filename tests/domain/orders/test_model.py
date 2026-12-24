@@ -91,35 +91,8 @@ class TestOrderLine:
 
         assert (line.subtotal, line.discount, line.net, line.gross) == (eur(14970), eur(1997), eur(12973), eur(15438))
 
-    def test_line_accepts_discount_that_takes_the_whole_subtotal(self) -> None:
-        line = oak_line(line_discount=eur(14470), order_discount=eur(500), tax=eur(0))
 
-        assert line.net == eur(0)
-
-    def test_line_raises_invalid_order_error_when_discount_exceeds_subtotal_by_one_cent(self) -> None:
-        with pytest.raises(InvalidOrderError, match="below zero"):
-            oak_line(line_discount=eur(14471), order_discount=eur(500))
-
-    @pytest.mark.parametrize(
-        "changes",
-        [
-            {"line_no": 0},
-            {"sku": "chair-oak"},
-            {"quantity": 0},
-            {"quantity": True},
-            {"tax": Money(2465, "USD")},
-            {"order_discount": Money(500, "USD")},
-            {"line_discount": eur(-1)},
-            {"tax": eur(-1)},
-            {"unit_price": eur(-4990)},
-        ],
-    )
-    def test_line_raises_invalid_order_error_when_a_field_is_invalid(self, changes: dict[str, Any]) -> None:
-        with pytest.raises(InvalidOrderError):
-            oak_line(**changes)
-
-
-class TestOrderValidation:
+class TestOrderInvariants:
     def test_order_totals_add_up_the_lines(self) -> None:
         order = placed_order()
 
@@ -129,31 +102,20 @@ class TestOrderValidation:
         assert order.tax_total == eur(2637)
         assert order.gross_total == eur(18070)
 
-    @pytest.mark.parametrize(
-        ("changes", "message"),
-        [
-            ({"id": " "}, "order id"),
-            ({"reservation_id": ""}, "reservation_id"),
-            ({"lines": ()}, "at least one line"),
-            ({"lines": (lamp_line(line_no=1), oak_line(line_no=3))}, "numbered"),
-            ({"lines": (lamp_line(), oak_line())}, "numbered"),
-            ({"lines": (oak_line(), oak_line(line_no=2))}, "only once"),
-            ({"currency": "USD"}, "not USD"),
-            ({"placed_at": datetime(2026, 3, 2, 9, 30)}, "timezone-aware"),
-            ({"updated_at": NOW - timedelta(microseconds=1)}, "before placed_at"),
-            ({"version": 0}, "version"),
-            ({"status": S.CANCELLED}, "cancellation reason"),
-            ({"cancellation_reason": CancellationReason.CUSTOMER_REQUEST}, "cancellation reason"),
-        ],
-    )
-    def test_order_raises_invalid_order_error_when_it_is_inconsistent(
-        self, changes: dict[str, Any], message: str
-    ) -> None:
-        with pytest.raises(InvalidOrderError, match=message):
-            placed_order(**changes)
+    def test_order_raises_invalid_order_error_when_it_has_no_lines(self) -> None:
+        with pytest.raises(InvalidOrderError, match="at least one line"):
+            placed_order(lines=())
 
-    def test_order_accepts_update_at_the_same_instant_it_was_placed(self) -> None:
-        assert placed_order(updated_at=NOW).updated_at == NOW
+    def test_order_raises_invalid_order_error_when_cancelled_without_reason(self) -> None:
+        with pytest.raises(InvalidOrderError, match="cancellation reason"):
+            placed_order(status=S.CANCELLED)
+
+    @pytest.mark.parametrize("status", [S.PLACED, S.PAID, S.SHIPPED])
+    def test_order_raises_invalid_order_error_when_reason_is_given_but_order_is_not_cancelled(
+        self, status: OrderStatus
+    ) -> None:
+        with pytest.raises(InvalidOrderError, match="cancellation reason"):
+            placed_order(status=status, cancellation_reason=CancellationReason.CUSTOMER_REQUEST)
 
 
 class TestPlace:

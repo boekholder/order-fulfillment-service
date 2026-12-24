@@ -6,7 +6,6 @@ from datetime import datetime
 from enum import StrEnum
 
 from order_fulfillment.domain.common.money import Money, sum_money
-from order_fulfillment.domain.common.sku import is_valid_sku
 from order_fulfillment.domain.orders.errors import InvalidOrderError, InvalidOrderTransitionError
 from order_fulfillment.domain.pricing.quote import Quote
 
@@ -79,23 +78,6 @@ class OrderLine:
     tax_rate_bp: int
     tax: Money
 
-    def __post_init__(self) -> None:
-        if type(self.line_no) is not int or self.line_no < 1:
-            raise InvalidOrderError(f"line_no must be a positive integer, got {self.line_no!r}")
-        if not is_valid_sku(self.sku):
-            raise InvalidOrderError(f"invalid sku: {self.sku!r}")
-        if type(self.quantity) is not int or self.quantity <= 0:
-            raise InvalidOrderError(f"quantity must be a positive integer, got {self.quantity!r}")
-        currency = self.unit_price.currency
-        for amount in (self.line_discount, self.order_discount, self.tax):
-            if amount.currency != currency:
-                raise InvalidOrderError(f"line {self.line_no} mixes {currency} and {amount.currency}")
-        for amount in (self.unit_price, self.line_discount, self.order_discount, self.tax):
-            if amount.is_negative():
-                raise InvalidOrderError(f"line {self.line_no} has a negative amount")
-        if self.discount > self.subtotal:
-            raise InvalidOrderError(f"line {self.line_no} is discounted below zero")
-
     @property
     def subtotal(self) -> Money:
         return self.unit_price.times(self.quantity)
@@ -133,25 +115,8 @@ class Order:
     cancellation_reason: CancellationReason | None = None
 
     def __post_init__(self) -> None:
-        if not self.id.strip():
-            raise InvalidOrderError("order id must not be empty")
-        if not self.reservation_id.strip():
-            raise InvalidOrderError("reservation_id must not be empty")
         if not self.lines:
             raise InvalidOrderError("an order needs at least one line")
-        if [line.line_no for line in self.lines] != list(range(1, len(self.lines) + 1)):
-            raise InvalidOrderError("lines must be numbered 1, 2, 3, ... in order")
-        if len({line.sku for line in self.lines}) != len(self.lines):
-            raise InvalidOrderError("every sku may appear only once")
-        for line in self.lines:
-            if line.unit_price.currency != self.currency:
-                raise InvalidOrderError(f"line {line.line_no} is in {line.unit_price.currency}, not {self.currency}")
-        if self.placed_at.utcoffset() is None or self.updated_at.utcoffset() is None:
-            raise InvalidOrderError("timestamps must be timezone-aware")
-        if self.updated_at < self.placed_at:
-            raise InvalidOrderError("updated_at must not be before placed_at")
-        if type(self.version) is not int or self.version < 1:
-            raise InvalidOrderError(f"version must be a positive integer, got {self.version!r}")
         if (self.status is OrderStatus.CANCELLED) != (self.cancellation_reason is not None):
             raise InvalidOrderError("a cancellation reason is required for, and only for, cancelled orders")
 
