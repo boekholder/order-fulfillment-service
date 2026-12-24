@@ -186,3 +186,47 @@ CREATE TABLE IF NOT EXISTS order_lines (
     PRIMARY KEY (order_id, line_no),
     UNIQUE (order_id, sku)
 );
+
+CREATE TABLE IF NOT EXISTS payments (
+    id                TEXT    PRIMARY KEY,
+    order_id          TEXT    NOT NULL REFERENCES orders (id),
+    status            TEXT    NOT NULL CHECK (status IN ('CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DECLINED')),
+    currency          TEXT    NOT NULL,
+    amount_cents      INTEGER NOT NULL CHECK (amount_cents >= 0),
+    idempotency_key   TEXT    NOT NULL UNIQUE,
+    gateway_reference TEXT    UNIQUE,
+    decline_reason    TEXT,
+    created_at        TEXT    NOT NULL,
+    updated_at        TEXT    NOT NULL,
+    version           INTEGER NOT NULL CHECK (version >= 1),
+    CHECK ((status = 'DECLINED') = (decline_reason IS NOT NULL)),
+    CHECK ((status = 'DECLINED') = (gateway_reference IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_payments_order_captured ON payments (order_id) WHERE status <> 'DECLINED';
+CREATE INDEX IF NOT EXISTS ix_payments_order ON payments (order_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_lines (
+    payment_id   TEXT    NOT NULL REFERENCES payments (id),
+    line_no      INTEGER NOT NULL CHECK (line_no >= 1),
+    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+    PRIMARY KEY (payment_id, line_no)
+);
+
+CREATE TABLE IF NOT EXISTS refunds (
+    id              TEXT    PRIMARY KEY,
+    payment_id      TEXT    NOT NULL REFERENCES payments (id),
+    amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
+    reason          TEXT    NOT NULL CHECK (reason IN ('GOODWILL', 'RETURNED_GOODS', 'ORDER_CANCELLED')),
+    idempotency_key TEXT    NOT NULL UNIQUE,
+    created_at      TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_refunds_payment ON refunds (payment_id, created_at);
+
+CREATE TABLE IF NOT EXISTS refund_lines (
+    refund_id    TEXT    NOT NULL REFERENCES refunds (id),
+    line_no      INTEGER NOT NULL CHECK (line_no >= 1),
+    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+    PRIMARY KEY (refund_id, line_no)
+);

@@ -11,6 +11,7 @@ from order_fulfillment.domain.orders import (
     Order,
     OrderAction,
     OrderNotFoundError,
+    OrderReservationExpiredError,
     OrderStatus,
 )
 from order_fulfillment.domain.orders import events as order_events
@@ -72,12 +73,31 @@ class OrderService:
     def list_orders(self, status: OrderStatus | None = None) -> list[Order]:
         return self._orders.list(status)
 
+    def payable_order(self, order_id: str) -> Order:
+        """The order as it stands, if it may be paid now.
+
+        Payment needs the order to be awaiting payment and its stock to be still held: once the reservation has run
+        out, the goods may have been sold to someone else.
+        """
+        order = self.get_order(order_id)
+        now = self._clock.now()
+        order.mark_paid(now)
+        reservation = self._inventory.get_reservation(order.reservation_id)
+        if reservation.status is not ReservationStatus.ACTIVE or reservation.is_due_for_expiry(now):
+            raise OrderReservationExpiredError(order.id, reservation.id)
+        return order
+
     def mark_paid(self, order_id: str) -> Order:
         """Records that the order's gross total has been paid."""
         with transaction(self._connection):
-            current = self.get_order(order_id)
-            paid = current.mark_paid(self._clock.now())
-            self._store(current, paid, OrderAction.PAY)
+            return self.mark_paid_within_transaction(order_id)
+
+    def mark_paid_within_transaction(self, order_id: str) -> Order:
+        """Like ``mark_paid``, but as part of a transaction the caller has already opened and will end."""
+        self._require_transaction()
+        current = self.payable_order(order_id)
+        paid = current.mark_paid(self._clock.now())
+        self._store(current, paid, OrderAction.PAY)
         return paid
 
     def cancel_order(self, order_id: str, reason: CancellationReason = CancellationReason.CUSTOMER_REQUEST) -> Order:
@@ -87,14 +107,23 @@ class OrderService:
         Refunding a paid order is up to the payments module, which reacts to the cancellation event.
         """
         with transaction(self._connection):
-            current = self.get_order(order_id)
-            cancelled = current.cancel(reason, self._clock.now())
-            reservation = self._inventory.get_reservation(current.reservation_id)
-            if reservation.status is ReservationStatus.ACTIVE:
-                self._inventory.release_within_transaction(reservation.id)
-            self._store(current, cancelled, OrderAction.CANCEL)
+            return self.cancel_within_transaction(order_id, reason)
+
+    def cancel_within_transaction(self, order_id: str, reason: CancellationReason) -> Order:
+        """Like ``cancel_order``, but as part of a transaction the caller has already opened and will end."""
+        self._require_transaction()
+        current = self.get_order(order_id)
+        cancelled = current.cancel(reason, self._clock.now())
+        reservation = self._inventory.get_reservation(current.reservation_id)
+        if reservation.status is ReservationStatus.ACTIVE:
+            self._inventory.release_within_transaction(reservation.id)
+        self._store(current, cancelled, OrderAction.CANCEL)
         return cancelled
 
     def _store(self, current: Order, changed: Order, action: OrderAction) -> None:
         self._orders.update(changed, expected_version=current.version)
         self._outbox.append(order_events.order_transitioned(current, changed, action))
+
+    def _require_transaction(self) -> None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("this operation must run inside an open transaction")

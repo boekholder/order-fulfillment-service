@@ -33,3 +33,12 @@ class ConcurrentOrderUpdateError(ConflictError):
     def __init__(self, order_id: str) -> None:
         super().__init__(f"order {order_id!r} was changed by someone else; reload and retry")
         self.order_id = order_id
+
+
+class OrderReservationExpiredError(ConflictError):
+    code = "order_reservation_expired"
+
+    def __init__(self, order_id: str, reservation_id: str) -> None:
+        super().__init__(f"the stock reserved for order {order_id!r} is no longer held; place the order again")
+        self.order_id = order_id
+        self.reservation_id = reservation_id

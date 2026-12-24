@@ -4,6 +4,7 @@ from order_fulfillment.domain.orders.errors import (
     InvalidOrderRequestError,
     InvalidOrderTransitionError,
     OrderNotFoundError,
+    OrderReservationExpiredError,
 )
 from order_fulfillment.domain.orders.model import (
     TRANSITIONS,
@@ -27,6 +28,7 @@ __all__ = [
     "OrderAction",
     "OrderLine",
     "OrderNotFoundError",
+    "OrderReservationExpiredError",
     "OrderStatus",
     "allowed_actions",
     "next_status",

@@ -4,8 +4,11 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from order_fulfillment.domain.common import ConflictError, DomainError, InvalidInputError, NotFoundError
+from order_fulfillment.domain.payments import PaymentDeclinedError
 
 _STATUS_BY_ERROR: tuple[tuple[type[DomainError], int], ...] = (
+    # The first matching entry wins, so specific errors come before their category.
+    (PaymentDeclinedError, status.HTTP_402_PAYMENT_REQUIRED),
     (NotFoundError, status.HTTP_404_NOT_FOUND),
     (ConflictError, status.HTTP_409_CONFLICT),
     (InvalidInputError, status.HTTP_422_UNPROCESSABLE_CONTENT),

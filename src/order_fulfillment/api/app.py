@@ -5,12 +5,14 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 
-from order_fulfillment.api import catalog, inventory, orders, pricing
+from order_fulfillment.api import catalog, inventory, orders, payments, pricing
 from order_fulfillment.api.errors import register_error_handlers
 from order_fulfillment.domain.common import Clock, IdGenerator, SequentialIdGenerator
+from order_fulfillment.domain.payments import PaymentGateway, SimulatedPaymentGateway
 from order_fulfillment.services.catalog import CatalogService
 from order_fulfillment.services.inventory import InventoryService
 from order_fulfillment.services.orders import OrderService
+from order_fulfillment.services.payments import PaymentService
 from order_fulfillment.services.pricing import PricingService
 
 
@@ -20,6 +22,7 @@ class Services:
     inventory: InventoryService
     pricing: PricingService
     orders: OrderService
+    payments: PaymentService
 
 
 def build_services(
@@ -28,6 +31,7 @@ def build_services(
     reservation_ids: IdGenerator,
     base_currency: str = "EUR",
     order_ids: IdGenerator | None = None,
+    payment_gateway: PaymentGateway | None = None,
 ) -> Services:
     catalog_service = CatalogService(connection, clock)
     inventory_service = InventoryService(connection, clock, reservation_ids)
@@ -40,11 +44,20 @@ def build_services(
         pricing_service,
         inventory_service,
     )
+    payment_service = PaymentService(
+        connection,
+        clock,
+        SequentialIdGenerator("pay"),
+        SequentialIdGenerator("rfd"),
+        SimulatedPaymentGateway(SequentialIdGenerator("ch")) if payment_gateway is None else payment_gateway,
+        order_service,
+    )
     return Services(
         catalog=catalog_service,
         inventory=inventory_service,
         pricing=pricing_service,
         orders=order_service,
+        payments=payment_service,
     )
 
 
@@ -55,5 +68,6 @@ def create_app(services: Services) -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(inventory.router)
     app.include_router(orders.router)
+    app.include_router(payments.router)
     app.include_router(pricing.router)
     return app
