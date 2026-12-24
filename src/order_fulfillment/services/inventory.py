@@ -78,20 +78,25 @@ class InventoryService:
 
     def reserve(self, order_ref: str, items: Sequence[RequestedItem]) -> Reservation:
         """Reserves stock for an order. Reservations that are due expire first, so their stock counts again."""
+        with transaction(self._connection):
+            return self.reserve_within_transaction(order_ref, items)
+
+    def reserve_within_transaction(self, order_ref: str, items: Sequence[RequestedItem]) -> Reservation:
+        """Like ``reserve``, but as part of a transaction the caller has already opened and will end."""
+        self._require_transaction()
         if not order_ref.strip():
             raise InvalidReservationRequestError("order_ref must not be empty")
         requested = requested_quantities(items)
         now = self._clock.now()
-        with transaction(self._connection):
-            self._expire_due(now)
-            if self._reservations.active_for_order(order_ref) is not None:
-                raise DuplicateReservationError(order_ref)
-            lines = allocate(requested, self._stock.candidates_for(requested.keys()))
-            for line in lines:
-                self._stock.reserve(line.warehouse_code, line.sku, line.quantity)
-            reservation = Reservation.create(self._ids.new_id(), order_ref, lines, now, self._reservation_ttl)
-            self._reservations.add(reservation)
-            self._outbox.append(inventory_events.stock_reserved(reservation))
+        self._expire_due(now)
+        if self._reservations.active_for_order(order_ref) is not None:
+            raise DuplicateReservationError(order_ref)
+        lines = allocate(requested, self._stock.candidates_for(requested.keys()))
+        for line in lines:
+            self._stock.reserve(line.warehouse_code, line.sku, line.quantity)
+        reservation = Reservation.create(self._ids.new_id(), order_ref, lines, now, self._reservation_ttl)
+        self._reservations.add(reservation)
+        self._outbox.append(inventory_events.stock_reserved(reservation))
         return reservation
 
     def get_reservation(self, reservation_id: str) -> Reservation:
@@ -102,13 +107,17 @@ class InventoryService:
 
     def release(self, reservation_id: str) -> Reservation:
         """Gives reserved stock back, e.g. when an order is cancelled before shipping."""
-        now = self._clock.now()
         with transaction(self._connection):
-            released = self.get_reservation(reservation_id).release()
-            for line in released.lines:
-                self._stock.release(line.warehouse_code, line.sku, line.quantity)
-            self._reservations.update_status(released)
-            self._outbox.append(inventory_events.reservation_released(released, now))
+            return self.release_within_transaction(reservation_id)
+
+    def release_within_transaction(self, reservation_id: str) -> Reservation:
+        """Like ``release``, but as part of a transaction the caller has already opened and will end."""
+        self._require_transaction()
+        released = self.get_reservation(reservation_id).release()
+        for line in released.lines:
+            self._stock.release(line.warehouse_code, line.sku, line.quantity)
+        self._reservations.update_status(released)
+        self._outbox.append(inventory_events.reservation_released(released, self._clock.now()))
         return released
 
     def fulfill(self, reservation_id: str) -> Reservation:
@@ -136,3 +145,7 @@ class InventoryService:
             self._outbox.append(inventory_events.reservation_expired(ended, now))
             expired.append(ended)
         return expired
+
+    def _require_transaction(self) -> None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("this operation must run inside an open transaction")

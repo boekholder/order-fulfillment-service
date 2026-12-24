@@ -1,0 +1,35 @@
+from order_fulfillment.domain.common.errors import ConflictError, InvalidInputError, NotFoundError
+
+
+class InvalidOrderError(InvalidInputError):
+    code = "invalid_order"
+
+
+class InvalidOrderRequestError(InvalidInputError):
+    code = "invalid_order_request"
+
+
+class OrderNotFoundError(NotFoundError):
+    code = "order_not_found"
+
+    def __init__(self, order_id: str) -> None:
+        super().__init__(f"order {order_id!r} does not exist")
+        self.order_id = order_id
+
+
+class InvalidOrderTransitionError(ConflictError):
+    code = "invalid_order_transition"
+
+    def __init__(self, order_id: str, status: str, action: str) -> None:
+        super().__init__(f"cannot {action.lower()} order {order_id!r} in status {status}")
+        self.order_id = order_id
+        self.status = status
+        self.action = action
+
+
+class ConcurrentOrderUpdateError(ConflictError):
+    code = "concurrent_order_update"
+
+    def __init__(self, order_id: str) -> None:
+        super().__init__(f"order {order_id!r} was changed by someone else; reload and retry")
+        self.order_id = order_id

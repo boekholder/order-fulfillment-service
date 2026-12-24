@@ -11,6 +11,7 @@ from order_fulfillment.domain.inventory import (
     ReservationStatus,
     StockLevel,
 )
+from order_fulfillment.persistence.database import transaction
 from order_fulfillment.persistence.inventory import StockInconsistencyError
 from tests.conftest import START
 from tests.services.inventory_support import TTL, items, level, outbox_events, outbox_types, stocked_service
@@ -179,3 +180,42 @@ class TestExpireDueReservations:
 
         assert service.expire_due_reservations() == []
         assert level(service, "BER", "CHAIR") == StockLevel("BER", "CHAIR", on_hand=3, reserved=0)
+
+
+class TestWithinTransaction:
+    def test_reserve_within_transaction_raises_runtime_error_and_reserves_nothing_without_open_transaction(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+
+        with pytest.raises(RuntimeError, match="open transaction"):
+            service.reserve_within_transaction("ord-1", items(CHAIR=2))
+
+        assert level(service, "BER", "CHAIR") == StockLevel("BER", "CHAIR", on_hand=6, reserved=0)
+
+    def test_release_within_transaction_raises_runtime_error_and_keeps_stock_without_open_transaction(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        reservation = service.reserve("ord-1", items(CHAIR=2))
+
+        with pytest.raises(RuntimeError, match="open transaction"):
+            service.release_within_transaction(reservation.id)
+
+        assert service.get_reservation(reservation.id).status is ReservationStatus.ACTIVE
+        assert level(service, "BER", "CHAIR") == StockLevel("BER", "CHAIR", on_hand=6, reserved=2)
+
+    def test_reserve_within_transaction_is_undone_when_the_callers_transaction_rolls_back(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        events_before = outbox_types(connection)
+
+        with pytest.raises(LookupError), transaction(connection):
+            service.reserve_within_transaction("ord-1", items(CHAIR=2))
+            raise LookupError("caller failed")
+
+        assert level(service, "BER", "CHAIR") == StockLevel("BER", "CHAIR", on_hand=6, reserved=0)
+        assert outbox_types(connection) == events_before
+        with pytest.raises(ReservationNotFoundError):
+            service.get_reservation("res-000001")

@@ -154,3 +154,35 @@ CREATE TABLE IF NOT EXISTS discount_rules (
     valid_until        TEXT,
     CHECK (valid_until IS NULL OR valid_until > valid_from)
 );
+
+CREATE TABLE IF NOT EXISTS orders (
+    id                  TEXT    PRIMARY KEY,
+    status              TEXT    NOT NULL CHECK (status IN
+                                    ('PLACED', 'PAID', 'PARTIALLY_SHIPPED', 'SHIPPED', 'DELIVERED', 'CANCELLED')),
+    currency            TEXT    NOT NULL,
+    coupon_code         TEXT,
+    reservation_id      TEXT    NOT NULL REFERENCES reservations (id),
+    placed_at           TEXT    NOT NULL,
+    updated_at          TEXT    NOT NULL,
+    version             INTEGER NOT NULL CHECK (version >= 1),
+    cancellation_reason TEXT CHECK (cancellation_reason IN
+                                    ('CUSTOMER_REQUEST', 'PAYMENT_DECLINED', 'RESERVATION_EXPIRED')),
+    CHECK ((status = 'CANCELLED') = (cancellation_reason IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS ix_orders_status_placed ON orders (status, placed_at);
+CREATE INDEX IF NOT EXISTS ix_orders_placed ON orders (placed_at);
+
+CREATE TABLE IF NOT EXISTS order_lines (
+    order_id             TEXT    NOT NULL REFERENCES orders (id),
+    line_no              INTEGER NOT NULL CHECK (line_no >= 1),
+    sku                  TEXT    NOT NULL,
+    quantity             INTEGER NOT NULL CHECK (quantity > 0),
+    unit_price_cents     INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+    line_discount_cents  INTEGER NOT NULL CHECK (line_discount_cents >= 0),
+    order_discount_cents INTEGER NOT NULL CHECK (order_discount_cents >= 0),
+    tax_rate_bp          INTEGER NOT NULL CHECK (tax_rate_bp BETWEEN 0 AND 10000),
+    tax_cents            INTEGER NOT NULL CHECK (tax_cents >= 0),
+    PRIMARY KEY (order_id, line_no),
+    UNIQUE (order_id, sku)
+);
