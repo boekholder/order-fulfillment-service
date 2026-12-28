@@ -19,7 +19,7 @@ def client(connection: sqlite3.Connection, clock: FixedClock) -> TestClient:
     order_shop(connection, clock)
     test_client = TestClient(create_app(build_services(connection, clock, SequentialIdGenerator("res"))))
     items = [{"sku": "CHAIR-OAK-L", "quantity": 3}, {"sku": "LAMP-BRASS", "quantity": 2}]
-    response = test_client.post("/orders", json={"items": items, "currency": "EUR"})
+    response = test_client.post("/orders", json={"items": items, "currency": "EUR", "destination": "DE-EAST"})
     assert response.status_code == 201, response.text
     clock.set(START + timedelta(minutes=5))
     return test_client
@@ -97,7 +97,10 @@ class TestCapture:
         assert (response.status_code, response.json()["error"]) == (409, "invalid_order_transition")
 
     def test_post_payment_returns_409_when_key_was_used_for_another_order(self, client: TestClient) -> None:
-        client.post("/orders", json={"items": [{"sku": "LAMP-BRASS", "quantity": 1}], "currency": "EUR"})
+        client.post(
+            "/orders",
+            json={"items": [{"sku": "LAMP-BRASS", "quantity": 1}], "currency": "EUR", "destination": "DE-EAST"},
+        )
         capture(client)
 
         response = capture(client, order_id="ord-000002")

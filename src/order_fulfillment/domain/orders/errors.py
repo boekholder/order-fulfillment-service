@@ -42,3 +42,14 @@ class OrderReservationExpiredError(ConflictError):
         super().__init__(f"the stock reserved for order {order_id!r} is no longer held; place the order again")
         self.order_id = order_id
         self.reservation_id = reservation_id
+
+
+class ShipmentExceedsOrderError(ConflictError):
+    code = "shipment_exceeds_order"
+
+    def __init__(self, order_id: str, sku: str, shipped: int, outstanding: int) -> None:
+        super().__init__(f"cannot ship {shipped} of {sku!r} for order {order_id!r}: only {outstanding} outstanding")
+        self.order_id = order_id
+        self.sku = sku
+        self.shipped = shipped
+        self.outstanding = outstanding

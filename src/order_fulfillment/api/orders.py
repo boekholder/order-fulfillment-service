@@ -29,7 +29,14 @@ class OrderItemIn(BaseModel):
 class OrderIn(BaseModel):
     items: list[OrderItemIn]
     currency: StrictStr
+    destination: StrictStr
     coupon_code: StrictStr | None = None
+
+
+class LinePartOut(BaseModel):
+    sku: str
+    quantity: int
+    shipped: int
 
 
 class OrderLineOut(BaseModel):
@@ -43,6 +50,7 @@ class OrderLineOut(BaseModel):
     tax_rate_bp: int
     tax: MoneyModel
     gross: MoneyModel
+    parts: list[LinePartOut]
 
     @classmethod
     def of(cls, line: OrderLine) -> OrderLineOut:
@@ -57,6 +65,7 @@ class OrderLineOut(BaseModel):
             tax_rate_bp=line.tax_rate_bp,
             tax=MoneyModel.of(line.tax),
             gross=MoneyModel.of(line.gross),
+            parts=[LinePartOut(sku=part.sku, quantity=part.quantity, shipped=part.shipped) for part in line.parts],
         )
 
 
@@ -74,6 +83,7 @@ class OrderOut(BaseModel):
     currency: str
     coupon_code: str | None
     reservation_id: str
+    destination: str
     placed_at: datetime
     updated_at: datetime
     cancellation_reason: str | None
@@ -89,6 +99,7 @@ class OrderOut(BaseModel):
             currency=order.currency,
             coupon_code=order.coupon_code,
             reservation_id=order.reservation_id,
+            destination=order.destination,
             placed_at=order.placed_at,
             updated_at=order.updated_at,
             cancellation_reason=None if order.cancellation_reason is None else order.cancellation_reason.value,
@@ -107,7 +118,7 @@ class OrderOut(BaseModel):
 @router.post("/orders", status_code=status.HTTP_201_CREATED)
 def place_order(body: OrderIn, service: Service) -> OrderOut:
     items = [(item.sku, item.quantity) for item in body.items]
-    return OrderOut.of(service.place_order(items, body.currency, body.coupon_code))
+    return OrderOut.of(service.place_order(items, body.currency, body.destination, body.coupon_code))
 
 
 @router.get("/orders")

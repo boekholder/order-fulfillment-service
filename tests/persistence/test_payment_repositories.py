@@ -5,11 +5,13 @@ import pytest
 
 from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.inventory import Reservation, ReservationLine, Warehouse
-from order_fulfillment.domain.orders import Order, OrderLine, OrderStatus
+from order_fulfillment.domain.orders import LinePart, Order, OrderLine, OrderStatus
 from order_fulfillment.domain.payments import ConcurrentPaymentUpdateError, Payment, PaymentStatus, RefundReason
+from order_fulfillment.domain.shipping import DeliveryZone, Hub
 from order_fulfillment.persistence.inventory import ReservationRepository, WarehouseRepository
 from order_fulfillment.persistence.orders import OrderRepository
 from order_fulfillment.persistence.payments import PaymentRepository
+from order_fulfillment.persistence.shipping import HubRepository, ZoneRepository
 
 NOW = datetime(2026, 3, 2, 9, 30, tzinfo=UTC)
 LATER = NOW + timedelta(minutes=40)
@@ -22,15 +24,17 @@ def usd(cents: int) -> Money:
 
 def make_order(order_id: str, reservation_id: str) -> Order:
     lines = (
-        OrderLine(1, "LAMP-BRASS", 2, usd(1390), usd(139), usd(0), 700, usd(176)),
-        OrderLine(2, "CHAIR-OAK-L", 1, usd(5390), usd(0), usd(250), 1900, usd(977)),
+        OrderLine(1, "LAMP-BRASS", 2, usd(1390), usd(139), usd(0), 700, usd(176), (LinePart("LAMP-BRASS", 2),)),
+        OrderLine(2, "CHAIR-OAK-L", 1, usd(5390), usd(0), usd(250), 1900, usd(977), (LinePart("CHAIR-OAK-L", 1),)),
     )
-    return Order(order_id, OrderStatus.PLACED, "USD", None, lines, reservation_id, NOW, NOW)
+    return Order(order_id, OrderStatus.PLACED, "USD", None, lines, reservation_id, "DE-EAST", NOW, NOW)
 
 
 @pytest.fixture
 def repository(connection: sqlite3.Connection) -> PaymentRepository:
     WarehouseRepository(connection).add(Warehouse("BER", "Berlin", 1))
+    HubRepository(connection).add(Hub("H-BER", "Berlin"))
+    ZoneRepository(connection).add(DeliveryZone("DE-EAST", "East", "H-BER", 1))
     reservations = ReservationRepository(connection)
     orders = OrderRepository(connection)
     for number in range(1, 4):

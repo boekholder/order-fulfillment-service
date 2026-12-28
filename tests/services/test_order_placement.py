@@ -10,9 +10,11 @@ from order_fulfillment.domain.inventory import (
     ReservationStatus,
     StockLevel,
 )
-from order_fulfillment.domain.orders import InvalidOrderRequestError, OrderLine, OrderStatus
+from order_fulfillment.domain.orders import InvalidOrderRequestError, LinePart, OrderLine, OrderStatus
 from order_fulfillment.domain.pricing import DiscountScope, MissingExchangeRateError, UnknownCouponError
+from order_fulfillment.domain.shipping import UnknownZoneError
 from tests.conftest import START
+from tests.services.catalog_support import parts
 from tests.services.inventory_support import TTL, level, outbox_events, outbox_types
 from tests.services.orders_support import RepeatingIdGenerator, count_rows, order_shop
 from tests.services.pricing_support import discount, eur
@@ -24,11 +26,11 @@ class TestPlaceOrder:
     ) -> None:
         shop = order_shop(connection, clock)
 
-        order = shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR")
+        order = shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
 
         assert order.lines == (
-            OrderLine(1, "CHAIR-OAK-L", 3, eur(4990), eur(0), eur(0), 1900, eur(2844)),
-            OrderLine(2, "LAMP-BRASS", 2, eur(1290), eur(0), eur(0), 700, eur(181)),
+            OrderLine(1, "CHAIR-OAK-L", 3, eur(4990), eur(0), eur(0), 1900, eur(2844), (LinePart("CHAIR-OAK-L", 3),)),
+            OrderLine(2, "LAMP-BRASS", 2, eur(1290), eur(0), eur(0), 700, eur(181), (LinePart("LAMP-BRASS", 2),)),
         )
         assert (order.id, order.status, order.currency, order.coupon_code, order.reservation_id) == (
             "ord-000001",
@@ -46,7 +48,7 @@ class TestPlaceOrder:
     ) -> None:
         shop = order_shop(connection, clock)
 
-        order = shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR")
+        order = shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
 
         reservation = shop.inventory.get_reservation(order.reservation_id)
         assert (reservation.order_ref, reservation.status, reservation.expires_at) == (
@@ -63,7 +65,7 @@ class TestPlaceOrder:
     ) -> None:
         shop = order_shop(connection, clock)
 
-        order = shop.orders.place_order([("SET-PAIR", 2), ("LAMP-BRASS", 1)], "EUR")
+        order = shop.orders.place_order([("SET-PAIR", 2), ("LAMP-BRASS", 1)], "EUR", "DE-EAST")
 
         assert [(line.sku, line.quantity, line.unit_price, line.tax_rate_bp) for line in order.lines] == [
             ("SET-PAIR", 2, eur(11270), 1900),
@@ -78,7 +80,7 @@ class TestPlaceOrder:
         shop = order_shop(connection, clock)
         before = len(outbox_types(connection))
 
-        shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR")
+        shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
 
         assert outbox_types(connection)[before:] == ["inventory.stock_reserved", "orders.order_placed"]
         placed = outbox_events(connection)[-1]
@@ -86,6 +88,7 @@ class TestPlaceOrder:
         assert placed.payload == {
             "order_id": "ord-000001",
             "reservation_id": "res-000001",
+            "destination": "DE-EAST",
             "currency": "EUR",
             "coupon_code": None,
             "net_cents": 17550,
@@ -103,7 +106,7 @@ class TestPlaceOrder:
         shop = order_shop(connection, clock)
         shop.pricing.define_discount(discount("SPRING", DiscountScope.ORDER, percent_bp=1000, coupon_code="SPRING"))
 
-        order = shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", coupon_code="SPRING")
+        order = shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST", coupon_code="SPRING")
 
         assert order.coupon_code == "SPRING"
         assert [(line.order_discount, line.tax) for line in order.lines] == [
@@ -117,7 +120,7 @@ class TestPlaceOrder:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         shop = order_shop(connection, clock)
-        order = shop.orders.place_order([("CHAIR-OAK-L", 3)], "EUR")
+        order = shop.orders.place_order([("CHAIR-OAK-L", 3)], "EUR", "DE-EAST")
 
         shop.pricing.set_price("BASE", "CHAIR-OAK-L", eur(5490))
 
@@ -129,7 +132,7 @@ class TestPlaceOrder:
     ) -> None:
         shop = order_shop(connection, clock)
 
-        order = shop.orders.place_order([("CHAIR-OAK-L", 13)], "EUR")
+        order = shop.orders.place_order([("CHAIR-OAK-L", 13)], "EUR", "DE-EAST")
 
         reservation = shop.inventory.get_reservation(order.reservation_id)
         assert reservation.lines == (ReservationLine("CHAIR-OAK-L", "BER", 5), ReservationLine("CHAIR-OAK-L", "HAM", 8))
@@ -141,7 +144,7 @@ class TestPlaceOrder:
         events_before = outbox_types(connection)
 
         with pytest.raises(InsufficientStockError) as raised:
-            shop.orders.place_order([("LAMP-BRASS", 2), ("CHAIR-OAK-L", 14)], "EUR")
+            shop.orders.place_order([("LAMP-BRASS", 2), ("CHAIR-OAK-L", 14)], "EUR", "DE-EAST")
 
         assert (raised.value.sku, raised.value.requested, raised.value.available) == ("CHAIR-OAK-L", 14, 13)
         assert shop.orders.list_orders() == []
@@ -153,10 +156,10 @@ class TestPlaceOrder:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         shop = order_shop(connection, clock)
-        first = shop.orders.place_order([("CHAIR-OAK-L", 13)], "EUR")
+        first = shop.orders.place_order([("CHAIR-OAK-L", 13)], "EUR", "DE-EAST")
         clock.advance(TTL)
 
-        second = shop.orders.place_order([("CHAIR-OAK-L", 5)], "EUR")
+        second = shop.orders.place_order([("CHAIR-OAK-L", 5)], "EUR", "DE-EAST")
 
         assert shop.inventory.get_reservation(first.reservation_id).status is ReservationStatus.EXPIRED
         assert shop.inventory.get_reservation(second.reservation_id).lines == (
@@ -167,12 +170,12 @@ class TestPlaceOrder:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         shop = order_shop(connection, clock, order_ids=RepeatingIdGenerator("ord-000777"))
-        original = shop.orders.place_order([("CHAIR-OAK-L", 2)], "EUR")
+        original = shop.orders.place_order([("CHAIR-OAK-L", 2)], "EUR", "DE-EAST")
         cancelled = shop.orders.cancel_order(original.id)
         events_before = outbox_types(connection)
 
         with pytest.raises(sqlite3.IntegrityError):
-            shop.orders.place_order([("LAMP-BRASS", 3)], "EUR")
+            shop.orders.place_order([("LAMP-BRASS", 3)], "EUR", "DE-EAST")
 
         assert count_rows(connection, "reservations") == 1
         assert level(shop.inventory, "BER", "LAMP-BRASS") == StockLevel("BER", "LAMP-BRASS", on_hand=4, reserved=0)
@@ -183,7 +186,7 @@ class TestPlaceOrder:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         with pytest.raises(InvalidOrderRequestError):
-            order_shop(connection, clock).orders.place_order([], "EUR")
+            order_shop(connection, clock).orders.place_order([], "EUR", "DE-EAST")
 
     def test_place_order_raises_invalid_item_request_when_sku_appears_twice(
         self, connection: sqlite3.Connection, clock: FixedClock
@@ -191,7 +194,7 @@ class TestPlaceOrder:
         shop = order_shop(connection, clock)
 
         with pytest.raises(InvalidItemRequestError):
-            shop.orders.place_order([("LAMP-BRASS", 1), ("LAMP-BRASS", 2)], "EUR")
+            shop.orders.place_order([("LAMP-BRASS", 1), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
 
         assert count_rows(connection, "reservations") == 0
 
@@ -201,10 +204,40 @@ class TestPlaceOrder:
         shop = order_shop(connection, clock)
 
         with pytest.raises(UnknownItemError):
-            shop.orders.place_order([("LAMP-BRASS", 1), ("SOFA-RED", 1)], "EUR")
+            shop.orders.place_order([("LAMP-BRASS", 1), ("SOFA-RED", 1)], "EUR", "DE-EAST")
 
         assert count_rows(connection, "reservations") == 0
         assert shop.orders.list_orders() == []
+
+    def test_place_order_raises_unknown_zone_and_reserves_nothing_when_destination_does_not_exist(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = order_shop(connection, clock)
+        events = outbox_types(connection)
+
+        with pytest.raises(UnknownZoneError) as raised:
+            shop.orders.place_order([("LAMP-BRASS", 1)], "EUR", "AT-VIE")
+
+        assert raised.value.zone_code == "AT-VIE"
+        assert count_rows(connection, "reservations") == 0
+        assert level(shop.inventory, "BER", "LAMP-BRASS") == StockLevel("BER", "LAMP-BRASS", on_hand=4, reserved=0)
+        assert shop.orders.list_orders() == []
+        assert outbox_types(connection) == events
+
+    def test_place_order_stores_destination_and_freezes_bundle_contents_as_line_parts(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = order_shop(connection, clock)
+
+        order = shop.orders.place_order([("SET-ROOM", 1), ("LAMP-BRASS", 2)], "EUR", "DE-SOUTH")
+        shop.catalog.change_bundle_components("SET-PAIR", parts(CHAIR_OAK_L=1))
+
+        stored = shop.orders.get_order(order.id)
+        assert stored.destination == "DE-SOUTH"
+        assert [line.parts for line in stored.lines] == [
+            (LinePart("CHAIR-ASH-M", 4), LinePart("CHAIR-OAK-L", 6), LinePart("LAMP-BRASS", 3)),
+            (LinePart("LAMP-BRASS", 2),),
+        ]
 
     def test_place_order_raises_not_sellable_when_bundle_contains_discontinued_variant(
         self, connection: sqlite3.Connection, clock: FixedClock
@@ -213,7 +246,7 @@ class TestPlaceOrder:
         shop.catalog.discontinue("LAMP-BRASS")
 
         with pytest.raises(ItemNotSellableError):
-            shop.orders.place_order([("SET-PAIR", 1)], "EUR")
+            shop.orders.place_order([("SET-PAIR", 1)], "EUR", "DE-EAST")
 
         assert count_rows(connection, "orders") == 0
 
@@ -223,7 +256,7 @@ class TestPlaceOrder:
         shop = order_shop(connection, clock)
 
         with pytest.raises(MissingExchangeRateError):
-            shop.orders.place_order([("CHAIR-OAK-L", 1)], "GBP")
+            shop.orders.place_order([("CHAIR-OAK-L", 1)], "GBP", "DE-EAST")
 
         assert count_rows(connection, "reservations") == 0
 
@@ -233,6 +266,6 @@ class TestPlaceOrder:
         shop = order_shop(connection, clock)
 
         with pytest.raises(UnknownCouponError):
-            shop.orders.place_order([("CHAIR-OAK-L", 1)], "EUR", coupon_code="NOPE")
+            shop.orders.place_order([("CHAIR-OAK-L", 1)], "EUR", "DE-EAST", coupon_code="NOPE")
 
         assert count_rows(connection, "reservations") == 0

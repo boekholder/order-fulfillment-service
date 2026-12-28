@@ -37,6 +37,7 @@ def order_placed(order: Order) -> DomainEvent:
         payload={
             "order_id": order.id,
             "reservation_id": order.reservation_id,
+            "destination": order.destination,
             "currency": order.currency,
             "coupon_code": order.coupon_code,
             "net_cents": order.net_total.cents,

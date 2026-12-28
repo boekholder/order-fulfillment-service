@@ -266,7 +266,7 @@ class TestIdempotency:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         shop = payment_shop(connection, clock)
-        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR")
+        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR", "DE-EAST")
         shop.payments.capture("ord-000001", "tok_visa", "key-1")
 
         with pytest.raises(IdempotencyKeyReusedError) as raised:
@@ -296,8 +296,8 @@ class TestQueries:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         shop = payment_shop(connection, clock)
-        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR")
-        shop.orders.place_order([("CHAIR-ASH-M", 1)], "EUR")
+        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR", "DE-EAST")
+        shop.orders.place_order([("CHAIR-ASH-M", 1)], "EUR", "DE-EAST")
         captured = shop.payments.capture("ord-000001", "tok_visa", "key-1")
         with pytest.raises(PaymentDeclinedError):
             shop.payments.capture("ord-000002", "tok_card_declined", "key-2")

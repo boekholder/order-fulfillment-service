@@ -45,7 +45,7 @@ def test_reservation_follow_up_events_have_distinct_types_and_given_time() -> No
         inventory_events.reservation_confirmed(ended, LATER),
         inventory_events.reservation_released(ended, LATER),
         inventory_events.reservation_expired(ended, LATER),
-        inventory_events.reservation_fulfilled(ended, LATER),
+        inventory_events.reservation_fulfilled(ended.fulfill(NOW), ended.lines, LATER),
     ]
 
     assert [event.event_type for event in events] == [
@@ -58,3 +58,40 @@ def test_reservation_follow_up_events_have_distinct_types_and_given_time() -> No
         assert event.aggregate_id == "res-000004"
         assert event.occurred_at == LATER
         assert event.payload == {"reservation_id": "res-000004", "order_ref": "ord-81", "lines": LINES_PAYLOAD}
+
+
+def test_reservation_fulfilled_is_partial_and_lists_only_the_leaving_lines_while_lines_stay_open() -> None:
+    current = reservation().confirm(NOW)
+    partial = current.fulfill_warehouse("BER", LATER)
+
+    event = inventory_events.reservation_fulfilled(partial, current.open_lines_in("BER"), LATER)
+
+    assert (event.event_type, event.aggregate_id, event.occurred_at) == (
+        "inventory.reservation_partially_fulfilled",
+        "res-000004",
+        LATER,
+    )
+    assert event.payload == {
+        "reservation_id": "res-000004",
+        "order_ref": "ord-81",
+        "lines": [{"sku": "CHAIR", "warehouse_code": "BER", "quantity": 3}],
+    }
+
+
+def test_reservation_fulfilled_is_final_once_the_last_open_lines_leave() -> None:
+    partial = reservation().confirm(NOW).fulfill_warehouse("BER", LATER)
+
+    event = inventory_events.reservation_fulfilled(
+        partial.fulfill_warehouse("HAM", LATER), partial.open_lines_in("HAM"), LATER
+    )
+
+    assert event.event_type == "inventory.reservation_fulfilled"
+    assert event.payload["lines"] == [{"sku": "TABLE", "warehouse_code": "HAM", "quantity": 2}]
+
+
+def test_reservation_released_lists_only_the_lines_that_had_not_left_their_warehouse() -> None:
+    released = reservation().confirm(NOW).fulfill_warehouse("BER", LATER).release()
+
+    event = inventory_events.reservation_released(released, LATER)
+
+    assert event.payload["lines"] == [{"sku": "TABLE", "warehouse_code": "HAM", "quantity": 2}]

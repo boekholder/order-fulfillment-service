@@ -16,6 +16,7 @@ from order_fulfillment.services.pricing import PricingService
 from tests.conftest import START
 from tests.services.inventory_support import outbox_events
 from tests.services.orders_support import count_rows, order_shop
+from tests.services.shipments_support import ORDER_ITEMS
 
 
 def eur(cents: int) -> Money:
@@ -27,7 +28,7 @@ def services(connection: sqlite3.Connection, clock: FixedClock) -> Services:
     """The stocked shop of ``order_shop`` with one placed order ``ord-000001`` (205.75 EUR), events dispatched."""
     order_shop(connection, clock)
     built = build_services(connection, clock, SequentialIdGenerator("res"))
-    built.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR")
+    built.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
     built.dispatcher.dispatch()
     clock.advance(timedelta(minutes=5))
     return built
@@ -97,6 +98,68 @@ class TestCancelledOrderRefund:
 
         assert services.dispatcher.dispatch() == DispatchReport(dispatched=2)
         assert count_rows(connection, "refunds") == 0
+
+
+@pytest.fixture
+def split_services(connection: sqlite3.Connection, clock: FixedClock) -> Services:
+    """``ord-000001`` to DE-SOUTH, paid as ``pay-000001`` (258.34 EUR), events dispatched, the clock an hour on.
+
+    Line 1 is 1 SET-PAIR (134.11 EUR), line 2 are 9 LAMP-BRASS (124.23 EUR). HAM holds 2 CHAIR-OAK-L and 9 LAMP-BRASS
+    for it, BER the 10th LAMP-BRASS; shipping HAM therefore ships line 1 completely and 8 lamps of line 2.
+    """
+    order_shop(connection, clock)
+    built = build_services(connection, clock, SequentialIdGenerator("res"))
+    built.orders.place_order(ORDER_ITEMS, "EUR", "DE-SOUTH")
+    built.payments.capture("ord-000001", "tok_visa", "key-1")
+    built.dispatcher.dispatch()
+    clock.advance(timedelta(hours=1))
+    return built
+
+
+class TestPartiallyShippedOrderRefund:
+    def test_cancelling_a_partially_shipped_order_refunds_only_the_unshipped_goods(
+        self, split_services: Services, connection: sqlite3.Connection
+    ) -> None:
+        split_services.shipments.ship("ord-000001", "HAM")
+        split_services.orders.cancel_order("ord-000001")
+
+        report = split_services.dispatcher.dispatch()
+
+        payment = split_services.payments.get_payment("pay-000001")
+        [refund] = payment.refunds
+        assert (refund.amount, refund.reason) == (eur(1380), RefundReason.ORDER_CANCELLED)
+        assert [(line.line_no, line.amount) for line in refund.lines] == [(1, eur(0)), (2, eur(1380))]
+        assert (payment.status, payment.refundable) == (PaymentStatus.PARTIALLY_REFUNDED, eur(24454))
+        assert report.dead == report.retrying == 0
+
+    def test_cancelling_a_partially_shipped_order_refunds_at_most_what_is_left_on_each_line(
+        self, split_services: Services
+    ) -> None:
+        split_services.payments.refund("pay-000001", eur(25000), RefundReason.GOODWILL, "key-r1")
+        split_services.shipments.ship("ord-000001", "HAM")
+        split_services.orders.cancel_order("ord-000001")
+
+        split_services.dispatcher.dispatch()
+
+        payment = split_services.payments.get_payment("pay-000001")
+        assert [line.amount for line in payment.refunds[0].lines] == [eur(12978), eur(12022)]
+        assert [line.amount for line in payment.refunds[1].lines] == [eur(0), eur(401)]
+        assert payment.refundable == eur(433)
+
+    def test_cancellation_of_a_partially_shipped_order_delivered_twice_refunds_only_once(
+        self, split_services: Services, connection: sqlite3.Connection
+    ) -> None:
+        split_services.shipments.ship("ord-000001", "HAM")
+        split_services.orders.cancel_order("ord-000001")
+        cancelled = next(e for e in outbox_events(connection) if e.event_type == "orders.order_cancelled")
+        wired = subscriptions(split_services.pricing, split_services.orders, split_services.payments)
+        [refund] = [s for s in wired if s.name == "payments.refund_cancelled_order"]
+
+        refund.handle(cancelled)
+        refund.handle(cancelled)
+
+        assert count_rows(connection, "refunds") == 1
+        assert split_services.payments.get_payment("pay-000001").refunded_total == eur(1380)
 
 
 class TestExpiredReservation:

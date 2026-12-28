@@ -6,6 +6,7 @@ from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.orders import (
     CancellationReason,
     ConcurrentOrderUpdateError,
+    LinePart,
     Order,
     OrderLine,
     OrderStatus,
@@ -13,25 +14,28 @@ from order_fulfillment.domain.orders import (
 from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
 
 _ORDER_COLUMNS = (
-    "id, status, currency, coupon_code, reservation_id, placed_at, updated_at, version, cancellation_reason"
+    "id, status, currency, coupon_code, reservation_id, destination, placed_at, updated_at, version, "
+    "cancellation_reason"
 )
 
 
 class OrderRepository:
-    """Orders with their lines. Lines never change after the order is placed; only the header is updated."""
+    """Orders with their lines. Prices never change after the order is placed; updates change the header and the
+    shipped quantities of the line parts."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
     def add(self, order: Order) -> None:
         self._connection.execute(
-            f"INSERT INTO orders ({_ORDER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO orders ({_ORDER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 order.id,
                 order.status.value,
                 order.currency,
                 order.coupon_code,
                 order.reservation_id,
+                order.destination,
                 format_timestamp(order.placed_at),
                 format_timestamp(order.updated_at),
                 order.version,
@@ -56,6 +60,14 @@ class OrderRepository:
                 for line in order.lines
             ],
         )
+        self._connection.executemany(
+            "INSERT INTO order_line_parts (order_id, line_no, sku, quantity, shipped) VALUES (?, ?, ?, ?, ?)",
+            [
+                (order.id, line.line_no, part.sku, part.quantity, part.shipped)
+                for line in order.lines
+                for part in line.parts
+            ],
+        )
 
     def get(self, order_id: str) -> Order | None:
         row = self._connection.execute(f"SELECT {_ORDER_COLUMNS} FROM orders WHERE id = ?", (order_id,)).fetchone()
@@ -77,6 +89,10 @@ class OrderRepository:
         )
         if cursor.rowcount != 1:
             raise ConcurrentOrderUpdateError(order.id)
+        self._connection.executemany(
+            "UPDATE order_line_parts SET shipped = ? WHERE order_id = ? AND line_no = ? AND sku = ?",
+            [(part.shipped, order.id, line.line_no, part.sku) for line in order.lines for part in line.parts],
+        )
 
     def list(self, status: OrderStatus | None = None) -> list[Order]:
         """Orders in the order they were placed, optionally only those in one status."""
@@ -95,6 +111,12 @@ class OrderRepository:
             "tax_cents FROM order_lines WHERE order_id = ? ORDER BY line_no",
             (row["id"],),
         )
+        parts: dict[int, list[LinePart]] = {}
+        for part in self._connection.execute(
+            "SELECT line_no, sku, quantity, shipped FROM order_line_parts WHERE order_id = ? ORDER BY line_no, sku",
+            (row["id"],),
+        ):
+            parts.setdefault(part["line_no"], []).append(LinePart(part["sku"], part["quantity"], part["shipped"]))
         lines = tuple(
             OrderLine(
                 line_no=line["line_no"],
@@ -105,6 +127,7 @@ class OrderRepository:
                 order_discount=Money(line["order_discount_cents"], currency),
                 tax_rate_bp=line["tax_rate_bp"],
                 tax=Money(line["tax_cents"], currency),
+                parts=tuple(parts.get(line["line_no"], ())),
             )
             for line in line_rows
         )
@@ -116,6 +139,7 @@ class OrderRepository:
             coupon_code=row["coupon_code"],
             lines=lines,
             reservation_id=row["reservation_id"],
+            destination=row["destination"],
             placed_at=parse_timestamp(row["placed_at"]),
             updated_at=parse_timestamp(row["updated_at"]),
             version=row["version"],

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from order_fulfillment.domain.common import Clock, IdGenerator
 from order_fulfillment.domain.inventory import RequestedItem, ReservationStatus
@@ -21,6 +21,7 @@ from order_fulfillment.persistence.outbox import OutboxRepository
 from order_fulfillment.services.catalog import CatalogService
 from order_fulfillment.services.inventory import InventoryService
 from order_fulfillment.services.pricing import PricingService
+from order_fulfillment.services.shipping import ShippingService
 
 
 class OrderService:
@@ -34,6 +35,7 @@ class OrderService:
         catalog: CatalogService,
         pricing: PricingService,
         inventory: InventoryService,
+        shipping: ShippingService,
     ) -> None:
         self._connection = connection
         self._clock = clock
@@ -41,25 +43,35 @@ class OrderService:
         self._catalog = catalog
         self._pricing = pricing
         self._inventory = inventory
+        self._shipping = shipping
         self._orders = OrderRepository(connection)
         self._outbox = OutboxRepository(connection)
 
-    def place_order(self, items: Sequence[tuple[str, int]], currency: str, coupon_code: str | None = None) -> Order:
+    def place_order(
+        self,
+        items: Sequence[tuple[str, int]],
+        currency: str,
+        destination: str,
+        coupon_code: str | None = None,
+    ) -> Order:
         """Prices the items, reserves the variants they consist of and records the order, all or nothing.
 
         Items are given as SKU and quantity; bundles are reserved as their contained variants. The order keeps the
-        prices of the quote, so later price changes do not affect it.
+        prices of the quote and the contents of its bundles, so later changes to either do not affect it.
+        ``destination`` is the delivery zone the order will be shipped to.
         """
         if not items:
             raise InvalidOrderRequestError("an order needs at least one item")
         with transaction(self._connection):
+            zone = self._shipping.get_zone(destination)
             order_id = self._ids.new_id()
             quote = self._pricing.quote(items, currency, coupon_code)
             picks = self._catalog.explode(items)
+            contents = {sku: self._catalog.contents(sku) for sku, _ in items}
             reservation = self._inventory.reserve_within_transaction(
                 order_id, [RequestedItem(sku, quantity) for sku, quantity in sorted(picks.items())]
             )
-            order = Order.place(order_id, quote, reservation.id, self._clock.now())
+            order = Order.place(order_id, quote, contents, reservation.id, zone.code, self._clock.now())
             self._orders.add(order)
             self._outbox.append(order_events.order_placed(order))
         return order
@@ -101,11 +113,29 @@ class OrderService:
         self._store(current, paid, OrderAction.PAY)
         return paid
 
+    def record_shipment_within_transaction(self, order_id: str, items: Mapping[str, int]) -> Order:
+        """Records units per variant that left for the customer, as part of a transaction the caller has opened."""
+        self._require_transaction()
+        current = self.get_order(order_id)
+        shipped = current.record_shipment(items, self._clock.now())
+        action = OrderAction.SHIP if shipped.status is OrderStatus.SHIPPED else OrderAction.SHIP_PARTIALLY
+        self._store(current, shipped, action)
+        return shipped
+
+    def mark_delivered_within_transaction(self, order_id: str) -> Order:
+        """Records that every parcel of the order has arrived, as part of a transaction the caller has opened."""
+        self._require_transaction()
+        current = self.get_order(order_id)
+        delivered = current.mark_delivered(self._clock.now())
+        self._store(current, delivered, OrderAction.DELIVER)
+        return delivered
+
     def cancel_order(self, order_id: str, reason: CancellationReason = CancellationReason.CUSTOMER_REQUEST) -> Order:
         """Cancels the order and gives its reserved stock back.
 
-        Stock is only released while the reservation still holds it; an expired reservation has already freed it.
-        Refunding a paid order is up to the payments module, which reacts to the cancellation event.
+        Stock is only released while the reservation still holds it; an expired reservation has already freed it, and
+        units that have already been shipped stay with the customer. Refunding a paid order is up to the payments
+        module, which reacts to the cancellation event.
         """
         with transaction(self._connection):
             return self.cancel_within_transaction(order_id, reason)

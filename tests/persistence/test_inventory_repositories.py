@@ -183,20 +183,33 @@ class TestReservationRepository:
     def test_get_returns_none_when_reservation_is_unknown(self, reservations: ReservationRepository) -> None:
         assert reservations.get("res-404") is None
 
-    def test_update_status_changes_only_the_given_reservation(self, reservations: ReservationRepository) -> None:
+    def test_update_changes_only_the_given_reservation(self, reservations: ReservationRepository) -> None:
         reservations.add(reservation("res-1", "ord-1"))
         reservations.add(reservation("res-2", "ord-2"))
 
-        reservations.update_status(reservation("res-1", "ord-1").release())
+        reservations.update(reservation("res-1", "ord-1").release())
 
         assert reservations.get("res-1") == reservation("res-1", "ord-1").release()
         assert reservations.get("res-2") == reservation("res-2", "ord-2")
+
+    def test_update_stores_which_lines_were_fulfilled_and_keeps_the_others_open(
+        self, reservations: ReservationRepository
+    ) -> None:
+        reservations.add(reservation("res-1", "ord-1"))
+        partial = reservation("res-1", "ord-1").confirm(NOW).fulfill_warehouse("BER", NOW)
+
+        reservations.update(partial)
+
+        stored = reservations.get("res-1")
+        assert stored == partial
+        assert stored is not None
+        assert [line.fulfilled for line in stored.lines] == [True, False, True]
 
     def test_holding_stock_for_order_ignores_ended_reservations_of_the_same_order(
         self, reservations: ReservationRepository
     ) -> None:
         reservations.add(reservation("res-1", "ord-1"))
-        reservations.update_status(reservation("res-1", "ord-1").release())
+        reservations.update(reservation("res-1", "ord-1").release())
         assert reservations.holding_stock_for_order("ord-1") is None
 
         reservations.add(reservation("res-2", "ord-1"))
@@ -207,13 +220,13 @@ class TestReservationRepository:
     def test_holding_stock_for_order_finds_confirmed_reservation(self, reservations: ReservationRepository) -> None:
         confirmed = reservation("res-1", "ord-1").confirm(NOW)
         reservations.add(reservation("res-1", "ord-1"))
-        reservations.update_status(confirmed)
+        reservations.update(confirmed)
 
         assert reservations.holding_stock_for_order("ord-1") == confirmed
 
     def test_due_for_expiry_skips_confirmed_reservations(self, reservations: ReservationRepository) -> None:
         reservations.add(reservation("res-1", "ord-1"))
-        reservations.update_status(reservation("res-1", "ord-1").confirm(NOW))
+        reservations.update(reservation("res-1", "ord-1").confirm(NOW))
         reservations.add(reservation("res-2", "ord-2"))
 
         assert [r.id for r in reservations.due_for_expiry(NOW + timedelta(days=30))] == ["res-2"]
@@ -226,7 +239,7 @@ class TestReservationRepository:
         reservations.add(reservation("res-c", "ord-3", NOW))
         reservations.add(reservation("res-late", "ord-4", NOW + timedelta(minutes=2, microseconds=1)))
         reservations.add(reservation("res-gone", "ord-5", NOW))
-        reservations.update_status(reservation("res-gone", "ord-5").release())
+        reservations.update(reservation("res-gone", "ord-5").release())
 
         due = reservations.due_for_expiry(NOW + TTL + timedelta(minutes=2))
 

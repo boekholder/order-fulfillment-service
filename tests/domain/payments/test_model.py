@@ -6,7 +6,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from order_fulfillment.domain.common import CurrencyMismatchError, Money
-from order_fulfillment.domain.orders import Order, OrderLine, OrderStatus
+from order_fulfillment.domain.orders import LinePart, Order, OrderLine, OrderStatus
 from order_fulfillment.domain.payments import (
     InvalidPaymentRequestError,
     InvalidPaymentStateError,
@@ -33,11 +33,11 @@ def eur(cents: int) -> Money:
 def placed_order() -> Order:
     """Line gross amounts 154.38, 26.32 and 105.91 EUR; gross total 286.61 EUR."""
     lines = (
-        OrderLine(1, "CHAIR-OAK-L", 3, eur(4990), eur(1497), eur(500), 1900, eur(2465)),
-        OrderLine(2, "LAMP-BRASS", 2, eur(1290), eur(0), eur(120), 700, eur(172)),
-        OrderLine(3, "TABLE-ASH", 1, eur(8900), eur(0), eur(0), 1900, eur(1691)),
+        OrderLine(1, "CHAIR-OAK-L", 3, eur(4990), eur(1497), eur(500), 1900, eur(2465), (LinePart("CHAIR-OAK-L", 3),)),
+        OrderLine(2, "LAMP-BRASS", 2, eur(1290), eur(0), eur(120), 700, eur(172), (LinePart("LAMP-BRASS", 2),)),
+        OrderLine(3, "TABLE-ASH", 1, eur(8900), eur(0), eur(0), 1900, eur(1691), (LinePart("TABLE-ASH", 1),)),
     )
-    return Order("ord-000042", OrderStatus.PLACED, "EUR", None, lines, "res-000017", NOW, NOW)
+    return Order("ord-000042", OrderStatus.PLACED, "EUR", None, lines, "res-000017", "DE-EAST", NOW, NOW)
 
 
 def captured_payment() -> Payment:
@@ -257,3 +257,65 @@ def test_refunding_the_rest_returns_exactly_what_was_paid_on_every_line(amounts:
 
     assert payment.status is PaymentStatus.REFUNDED
     assert [payment.refunded_for_line(ln.line_no) for ln in payment.lines] == [ln.amount for ln in payment.lines]
+
+
+class TestRefundLines:
+    def test_refund_lines_gives_back_exactly_the_given_amount_per_line(self) -> None:
+        payment, refund = captured_payment().refund_lines(
+            "rfd-000002", {2: eur(1316), 3: eur(10591)}, RefundReason.ORDER_CANCELLED, "key-c", LATER
+        )
+
+        assert refund == Refund(
+            "rfd-000002", eur(11907), RefundReason.ORDER_CANCELLED, "key-c", LATER, refund_lines(0, 1316, 10591)
+        )
+        assert (payment.status, payment.refunded_total, payment.refundable) == (
+            PaymentStatus.PARTIALLY_REFUNDED,
+            eur(11907),
+            eur(16754),
+        )
+        assert [payment.refundable_for_line(n) for n in (1, 2, 3)] == [eur(15438), eur(1316), eur(0)]
+
+    def test_refund_lines_marks_payment_refunded_when_it_gives_back_everything_left(self) -> None:
+        payment, _ = captured_payment().refund_lines(
+            "rfd-000002", {1: eur(15438), 2: eur(2632), 3: eur(10591)}, RefundReason.ORDER_CANCELLED, "key-c", LATER
+        )
+
+        assert (payment.status, payment.refundable) == (PaymentStatus.REFUNDED, eur(0))
+
+    def test_refund_lines_accepts_exactly_what_is_left_on_a_line_after_an_earlier_refund(self) -> None:
+        refunded, _ = captured_payment().refund("rfd-000001", eur(5000), RefundReason.GOODWILL, "key-g", NOW)
+        left = refunded.refundable_for_line(1)
+
+        payment, refund = refunded.refund_lines("rfd-000002", {1: left}, RefundReason.ORDER_CANCELLED, "key-c", LATER)
+
+        assert left == eur(15438) - refunded.refunds[0].amount_for_line(1)
+        assert (refund.amount, payment.refundable_for_line(1)) == (left, eur(0))
+
+    def test_refund_lines_raises_exceeds_refundable_when_a_line_gets_one_cent_more_than_is_left(self) -> None:
+        payment = captured_payment()
+
+        with pytest.raises(RefundExceedsRefundableError) as raised:
+            payment.refund_lines("rfd-000002", {2: eur(2633)}, RefundReason.ORDER_CANCELLED, "key-c", LATER)
+
+        assert (raised.value.requested_cents, raised.value.refundable_cents) == (2633, 2632)
+
+    def test_refund_lines_raises_invalid_request_when_line_was_not_paid_by_this_payment(self) -> None:
+        with pytest.raises(InvalidPaymentRequestError, match="line 4"):
+            captured_payment().refund_lines("rfd-1", {4: eur(100)}, RefundReason.ORDER_CANCELLED, "key-c", LATER)
+
+    def test_refund_lines_raises_invalid_request_when_an_amount_is_negative(self) -> None:
+        with pytest.raises(InvalidPaymentRequestError, match="must not be negative"):
+            captured_payment().refund_lines(
+                "rfd-1", {1: eur(500), 2: eur(-1)}, RefundReason.ORDER_CANCELLED, "key-c", LATER
+            )
+
+    def test_refund_lines_raises_invalid_request_when_nothing_would_be_refunded(self) -> None:
+        with pytest.raises(InvalidPaymentRequestError, match="must be positive"):
+            captured_payment().refund_lines("rfd-1", {1: eur(0)}, RefundReason.ORDER_CANCELLED, "key-c", LATER)
+
+    def test_refund_lines_raises_invalid_state_when_payment_was_declined(self) -> None:
+        declined = Payment.declined("pay-000008", placed_order(), "key-capture-2", "insufficient_funds", NOW)
+
+        with pytest.raises(InvalidPaymentStateError):
+            declined.refund_lines("rfd-1", {1: eur(100)}, RefundReason.ORDER_CANCELLED, "key-c", LATER)
+        assert declined.refundable_for_line(1) == eur(0)

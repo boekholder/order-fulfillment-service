@@ -206,7 +206,7 @@ class TestRefundIdempotency:
         self, connection: sqlite3.Connection, clock: FixedClock, payment_id: str, cents: int, reason: RefundReason
     ) -> None:
         shop = paid_shop(connection, clock)
-        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR")
+        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR", "DE-EAST")
         shop.payments.capture("ord-000002", "tok_visa", "key-capture-2")
         first = shop.payments.refund("pay-000001", eur(5000), RefundReason.GOODWILL, "key-r1")
 

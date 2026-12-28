@@ -23,7 +23,7 @@ LATER = START + timedelta(minutes=6)
 def shop_with_order(connection: sqlite3.Connection, clock: FixedClock) -> OrderShop:
     """One placed order ``ord-000001``: 3 CHAIR-OAK-L and 2 LAMP-BRASS, reserved in Berlin, gross 205.75 EUR."""
     shop = order_shop(connection, clock)
-    shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR")
+    shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
     clock.set(LATER)
     return shop
 
@@ -43,9 +43,9 @@ class TestGetAndList:
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         shop = shop_with_order(connection, clock)
-        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR")
+        shop.orders.place_order([("LAMP-BRASS", 1)], "EUR", "DE-EAST")
         clock.advance(timedelta(minutes=1))
-        shop.orders.place_order([("CHAIR-ASH-M", 2)], "EUR")
+        shop.orders.place_order([("CHAIR-ASH-M", 2)], "EUR", "DE-EAST")
         shop.orders.mark_paid("ord-000002")
 
         assert [order.id for order in shop.orders.list_orders()] == ["ord-000001", "ord-000002", "ord-000003"]
@@ -271,7 +271,9 @@ class TestCancelOrder:
     ) -> None:
         shop = shop_with_order(connection, clock)
         paid = shop.orders.mark_paid("ord-000001")
-        OrderRepository(connection).update(paid.record_shipment(True, LATER), expected_version=paid.version)
+        OrderRepository(connection).update(
+            paid.record_shipment({"CHAIR-OAK-L": 3, "LAMP-BRASS": 2}, LATER), expected_version=paid.version
+        )
         events_before = outbox_types(connection)
 
         with pytest.raises(InvalidOrderTransitionError) as raised:

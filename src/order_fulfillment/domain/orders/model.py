@@ -6,7 +6,11 @@ from datetime import datetime
 from enum import StrEnum
 
 from order_fulfillment.domain.common.money import Money, sum_money
-from order_fulfillment.domain.orders.errors import InvalidOrderError, InvalidOrderTransitionError
+from order_fulfillment.domain.orders.errors import (
+    InvalidOrderError,
+    InvalidOrderTransitionError,
+    ShipmentExceedsOrderError,
+)
 from order_fulfillment.domain.pricing.quote import Quote
 
 
@@ -62,11 +66,28 @@ def allowed_actions(status: OrderStatus) -> list[OrderAction]:
 
 
 @dataclass(frozen=True, slots=True)
+class LinePart:
+    """The units of one variant an order line consists of, and how many of them have been shipped.
+
+    A variant line has a single part, the variant itself; a bundle line has one part per contained variant. The parts
+    are frozen when the order is placed, so later changes to a bundle do not affect it.
+    """
+
+    sku: str
+    quantity: int
+    shipped: int = 0
+
+    @property
+    def unshipped(self) -> int:
+        return self.quantity - self.shipped
+
+
+@dataclass(frozen=True, slots=True)
 class OrderLine:
     """An ordered item with the prices that were agreed when the order was placed.
 
     ``line_discount`` comes from item and category discounts, ``order_discount`` is the line's share of the order
-    discounts. Tax is charged on ``net``.
+    discounts. Tax is charged on ``net``. ``parts`` lists the variants to ship, ordered by SKU.
     """
 
     line_no: int
@@ -77,6 +98,7 @@ class OrderLine:
     order_discount: Money
     tax_rate_bp: int
     tax: Money
+    parts: tuple[LinePart, ...]
 
     @property
     def subtotal(self) -> Money:
@@ -94,13 +116,31 @@ class OrderLine:
     def gross(self) -> Money:
         return self.net + self.tax
 
+    @property
+    def units(self) -> int:
+        return sum(part.quantity for part in self.parts)
+
+    @property
+    def shipped_units(self) -> int:
+        return sum(part.shipped for part in self.parts)
+
+    @property
+    def unshipped_value(self) -> Money:
+        """The part of the gross amount that pays for units not shipped yet.
+
+        Every unit of the line counts the same, whatever variant it is; the cents are split with ``Money.allocate``, so
+        the shipped and the unshipped value add up to the gross amount.
+        """
+        return self.gross.allocate([self.shipped_units, self.units - self.shipped_units])[1]
+
 
 @dataclass(frozen=True, slots=True)
 class Order:
     """An order and where it stands in its life cycle.
 
     ``version`` counts the stored changes; it lets the repository detect that someone else changed the order between
-    reading and writing it. ``cancellation_reason`` is set exactly when the order is cancelled.
+    reading and writing it. ``cancellation_reason`` is set exactly when the order is cancelled. ``destination`` is the
+    delivery zone the order is shipped to.
     """
 
     id: str
@@ -109,6 +149,7 @@ class Order:
     coupon_code: str | None
     lines: tuple[OrderLine, ...]
     reservation_id: str
+    destination: str
     placed_at: datetime
     updated_at: datetime
     version: int = 1
@@ -121,8 +162,19 @@ class Order:
             raise InvalidOrderError("a cancellation reason is required for, and only for, cancelled orders")
 
     @classmethod
-    def place(cls, order_id: str, quote: Quote, reservation_id: str, now: datetime) -> Order:
-        """Freezes the prices of a quote into a new order, keeping the quote's line order."""
+    def place(
+        cls,
+        order_id: str,
+        quote: Quote,
+        contents: Mapping[str, Mapping[str, int]],
+        reservation_id: str,
+        destination: str,
+        now: datetime,
+    ) -> Order:
+        """Freezes the prices of a quote into a new order, keeping the quote's line order.
+
+        ``contents`` gives, per ordered SKU, the variants contained in one unit of it.
+        """
         lines = tuple(
             OrderLine(
                 line_no=line_no,
@@ -133,10 +185,23 @@ class Order:
                 order_discount=line.order_discount,
                 tax_rate_bp=line.tax_rate_bp,
                 tax=line.tax,
+                parts=tuple(
+                    LinePart(sku, per_unit * line.quantity) for sku, per_unit in sorted(contents[line.sku].items())
+                ),
             )
             for line_no, line in enumerate(quote.lines, start=1)
         )
-        return cls(order_id, OrderStatus.PLACED, quote.currency, quote.coupon_code, lines, reservation_id, now, now)
+        return cls(
+            order_id,
+            OrderStatus.PLACED,
+            quote.currency,
+            quote.coupon_code,
+            lines,
+            reservation_id,
+            destination,
+            now,
+            now,
+        )
 
     @property
     def subtotal(self) -> Money:
@@ -158,14 +223,43 @@ class Order:
     def gross_total(self) -> Money:
         return self._sum(line.gross for line in self.lines)
 
+    @property
+    def unshipped_value_total(self) -> Money:
+        return self._sum(line.unshipped_value for line in self.lines)
+
     def allowed_actions(self) -> list[OrderAction]:
         return allowed_actions(self.status)
 
     def mark_paid(self, now: datetime) -> Order:
         return self._apply(OrderAction.PAY, now)
 
-    def record_shipment(self, completes_order: bool, now: datetime) -> Order:
-        return self._apply(OrderAction.SHIP if completes_order else OrderAction.SHIP_PARTIALLY, now)
+    def record_shipment(self, items: Mapping[str, int], now: datetime) -> Order:
+        """Records that the given units per variant have left for the customer.
+
+        Units of a variant count towards the lines that contain it in line order, filling up each line before the
+        next. The shipment completes the order once every unit of every line has been shipped. Raises
+        ``ShipmentExceedsOrderError`` if more units of a variant are shipped than are still outstanding; an order that
+        cannot ship at all is rejected first.
+        """
+        if next_status(self.status, OrderAction.SHIP) is None:
+            raise InvalidOrderTransitionError(self.id, self.status.value, OrderAction.SHIP.value)
+        remaining = dict(items)
+        lines: list[OrderLine] = []
+        for line in self.lines:
+            parts: list[LinePart] = []
+            for part in line.parts:
+                taken = min(remaining.get(part.sku, 0), part.unshipped)
+                if taken:
+                    remaining[part.sku] -= taken
+                    part = replace(part, shipped=part.shipped + taken)
+                parts.append(part)
+            lines.append(replace(line, parts=tuple(parts)))
+        for sku in sorted(remaining):
+            if remaining[sku] > 0:
+                raise ShipmentExceedsOrderError(self.id, sku, items[sku], items[sku] - remaining[sku])
+        complete = all(line.shipped_units == line.units for line in lines)
+        shipped = self._apply(OrderAction.SHIP if complete else OrderAction.SHIP_PARTIALLY, now)
+        return replace(shipped, lines=tuple(lines))
 
     def mark_delivered(self, now: datetime) -> Order:
         return self._apply(OrderAction.DELIVER, now)

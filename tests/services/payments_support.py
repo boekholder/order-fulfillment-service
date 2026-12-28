@@ -32,7 +32,7 @@ def payment_shop(
     stock is reserved in Berlin as ``res-000001``. ``PaymentShop.gateway`` is only in use if no gateway is given.
     """
     shop = order_shop(connection, clock)
-    shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR")
+    shop.orders.place_order([("CHAIR-OAK-L", 3), ("LAMP-BRASS", 2)], "EUR", "DE-EAST")
     clock.set(LATER)
     simulated = SimulatedPaymentGateway(SequentialIdGenerator("ch"))
     payments = PaymentService(

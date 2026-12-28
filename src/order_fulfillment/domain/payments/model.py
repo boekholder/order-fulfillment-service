@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -143,6 +144,13 @@ class Payment:
     def refunded_for_line(self, line_no: int) -> Money:
         return sum_money([refund.amount_for_line(line_no) for refund in self.refunds], self.currency)
 
+    def refundable_for_line(self, line_no: int) -> Money:
+        """What may still be refunded for one order line; nothing for a declined attempt."""
+        if self.status is PaymentStatus.DECLINED:
+            return Money.zero(self.currency)
+        paid = sum_money([line.amount for line in self.lines if line.line_no == line_no], self.currency)
+        return paid - self.refunded_for_line(line_no)
+
     def refund(
         self, refund_id: str, amount: Money, reason: RefundReason, idempotency_key: str, now: datetime
     ) -> tuple[Payment, Refund]:
@@ -159,12 +167,46 @@ class Payment:
         if amount > refundable:
             raise RefundExceedsRefundableError(self.id, amount.cents, refundable.cents)
 
-        remaining = [(line.line_no, (line.amount - self.refunded_for_line(line.line_no)).cents) for line in self.lines]
+        remaining = [(line.line_no, self.refundable_for_line(line.line_no).cents) for line in self.lines]
         shares = amount.allocate([cents for _, cents in remaining])
         lines = tuple(RefundLine(line_no, share) for (line_no, _), share in zip(remaining, shares, strict=True))
-        refund = Refund(refund_id, amount, reason, idempotency_key, now, lines)
+        return self._with_refund(Refund(refund_id, amount, reason, idempotency_key, now, lines), now)
 
-        status = PaymentStatus.REFUNDED if amount == refundable else PaymentStatus.PARTIALLY_REFUNDED
+    def refund_lines(
+        self,
+        refund_id: str,
+        amounts: Mapping[int, Money],
+        reason: RefundReason,
+        idempotency_key: str,
+        now: datetime,
+    ) -> tuple[Payment, Refund]:
+        """Gives back the given amount per order line; lines that are not mentioned get nothing back.
+
+        Every amount must be in the payment's currency and at most what is still refundable for its line, and the
+        refund as a whole must be positive.
+        """
+        if self.status is PaymentStatus.DECLINED:
+            raise InvalidPaymentStateError(self.id, self.status.value, "refund")
+        known = {line.line_no for line in self.lines}
+        for line_no in sorted(amounts):
+            if line_no not in known:
+                raise InvalidPaymentRequestError(f"payment {self.id!r} did not pay for line {line_no}")
+            amount = amounts[line_no]
+            if amount.is_negative():
+                raise InvalidPaymentRequestError(f"a refund must not be negative, got {amount.cents} cents")
+            refundable = self.refundable_for_line(line_no)
+            if amount > refundable:
+                raise RefundExceedsRefundableError(self.id, amount.cents, refundable.cents)
+        lines = tuple(
+            RefundLine(line.line_no, amounts.get(line.line_no, Money.zero(self.currency))) for line in self.lines
+        )
+        total = sum_money([line.amount for line in lines], self.currency)
+        if total.cents <= 0:
+            raise InvalidPaymentRequestError(f"a refund must be positive, got {total.cents} cents")
+        return self._with_refund(Refund(refund_id, total, reason, idempotency_key, now, lines), now)
+
+    def _with_refund(self, refund: Refund, now: datetime) -> tuple[Payment, Refund]:
+        status = PaymentStatus.REFUNDED if refund.amount == self.refundable else PaymentStatus.PARTIALLY_REFUNDED
         changed = replace(
             self, status=status, refunds=(*self.refunds, refund), updated_at=now, version=self.version + 1
         )

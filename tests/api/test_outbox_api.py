@@ -17,7 +17,10 @@ def client(connection: sqlite3.Connection, clock: FixedClock) -> TestClient:
     order_shop(connection, clock)
     test_client = TestClient(create_app(build_services(connection, clock, SequentialIdGenerator("res"))))
     items = [{"sku": "CHAIR-OAK-L", "quantity": 3}, {"sku": "LAMP-BRASS", "quantity": 2}]
-    assert test_client.post("/orders", json={"items": items, "currency": "EUR"}).status_code == 201
+    assert (
+        test_client.post("/orders", json={"items": items, "currency": "EUR", "destination": "DE-EAST"}).status_code
+        == 201
+    )
     assert test_client.post("/admin/outbox/dispatch").status_code == 200
     clock.set(START + timedelta(minutes=5))
     return test_client

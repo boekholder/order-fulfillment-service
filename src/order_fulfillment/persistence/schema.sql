@@ -55,7 +55,48 @@ CREATE TABLE IF NOT EXISTS reservation_lines (
     sku            TEXT    NOT NULL,
     warehouse_code TEXT    NOT NULL REFERENCES warehouses (code),
     quantity       INTEGER NOT NULL CHECK (quantity > 0),
+    fulfilled      INTEGER NOT NULL DEFAULT 0 CHECK (fulfilled IN (0, 1)),
     PRIMARY KEY (reservation_id, line_no)
+);
+
+CREATE TABLE IF NOT EXISTS shipping_hubs (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shipping_lanes (
+    origin       TEXT    NOT NULL REFERENCES shipping_hubs (code),
+    destination  TEXT    NOT NULL REFERENCES shipping_hubs (code),
+    cost_cents   INTEGER NOT NULL CHECK (cost_cents >= 0),
+    currency     TEXT    NOT NULL,
+    transit_days INTEGER NOT NULL CHECK (transit_days >= 0),
+    PRIMARY KEY (origin, destination),
+    CHECK (origin <> destination)
+);
+
+CREATE TABLE IF NOT EXISTS dispatch_points (
+    warehouse_code TEXT PRIMARY KEY REFERENCES warehouses (code),
+    hub_code       TEXT NOT NULL REFERENCES shipping_hubs (code),
+    time_zone      TEXT NOT NULL,
+    cutoff         TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS delivery_zones (
+    code          TEXT    PRIMARY KEY,
+    name          TEXT    NOT NULL,
+    hub_code      TEXT    NOT NULL REFERENCES shipping_hubs (code),
+    delivery_days INTEGER NOT NULL CHECK (delivery_days >= 1)
+);
+
+CREATE TABLE IF NOT EXISTS tariff_brackets (
+    max_grams   INTEGER PRIMARY KEY CHECK (max_grams > 0),
+    price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+    currency    TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shipping_holidays (
+    day  TEXT PRIMARY KEY,
+    name TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -175,6 +216,7 @@ CREATE TABLE IF NOT EXISTS orders (
     currency            TEXT    NOT NULL,
     coupon_code         TEXT,
     reservation_id      TEXT    NOT NULL REFERENCES reservations (id),
+    destination         TEXT    NOT NULL REFERENCES delivery_zones (code),
     placed_at           TEXT    NOT NULL,
     updated_at          TEXT    NOT NULL,
     version             INTEGER NOT NULL CHECK (version >= 1),
@@ -198,6 +240,16 @@ CREATE TABLE IF NOT EXISTS order_lines (
     tax_cents            INTEGER NOT NULL CHECK (tax_cents >= 0),
     PRIMARY KEY (order_id, line_no),
     UNIQUE (order_id, sku)
+);
+
+CREATE TABLE IF NOT EXISTS order_line_parts (
+    order_id TEXT    NOT NULL,
+    line_no  INTEGER NOT NULL,
+    sku      TEXT    NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    shipped  INTEGER NOT NULL DEFAULT 0 CHECK (shipped BETWEEN 0 AND quantity),
+    PRIMARY KEY (order_id, line_no, sku),
+    FOREIGN KEY (order_id, line_no) REFERENCES order_lines (order_id, line_no)
 );
 
 CREATE TABLE IF NOT EXISTS payments (
@@ -242,4 +294,41 @@ CREATE TABLE IF NOT EXISTS refund_lines (
     line_no      INTEGER NOT NULL CHECK (line_no >= 1),
     amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
     PRIMARY KEY (refund_id, line_no)
+);
+
+CREATE TABLE IF NOT EXISTS shipments (
+    id               TEXT    PRIMARY KEY,
+    order_id         TEXT    NOT NULL REFERENCES orders (id),
+    warehouse_code   TEXT    NOT NULL REFERENCES warehouses (code),
+    zone_code        TEXT    NOT NULL REFERENCES delivery_zones (code),
+    status           TEXT    NOT NULL CHECK (status IN ('IN_TRANSIT', 'DELIVERED')),
+    actual_grams     INTEGER NOT NULL CHECK (actual_grams > 0),
+    volumetric_grams INTEGER NOT NULL CHECK (volumetric_grams > 0),
+    cost_cents       INTEGER NOT NULL CHECK (cost_cents >= 0),
+    currency         TEXT    NOT NULL,
+    dispatched_at    TEXT    NOT NULL,
+    dispatch_date    TEXT    NOT NULL,
+    promised_date    TEXT    NOT NULL,
+    delivered_at     TEXT,
+    UNIQUE (order_id, warehouse_code),
+    CHECK (promised_date > dispatch_date),
+    CHECK ((status = 'DELIVERED') = (delivered_at IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS ix_shipments_dispatched ON shipments (dispatched_at);
+
+CREATE TABLE IF NOT EXISTS shipment_lines (
+    shipment_id TEXT    NOT NULL REFERENCES shipments (id),
+    line_no     INTEGER NOT NULL CHECK (line_no >= 1),
+    sku         TEXT    NOT NULL,
+    quantity    INTEGER NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (shipment_id, line_no),
+    UNIQUE (shipment_id, sku)
+);
+
+CREATE TABLE IF NOT EXISTS shipment_route (
+    shipment_id TEXT    NOT NULL REFERENCES shipments (id),
+    position    INTEGER NOT NULL CHECK (position >= 1),
+    hub_code    TEXT    NOT NULL REFERENCES shipping_hubs (code),
+    PRIMARY KEY (shipment_id, position)
 );

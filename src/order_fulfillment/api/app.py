@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 
-from order_fulfillment.api import catalog, inventory, orders, outbox, payments, pricing
+from order_fulfillment.api import catalog, inventory, orders, outbox, payments, pricing, shipments, shipping
 from order_fulfillment.api.errors import register_error_handlers
 from order_fulfillment.domain.common import Clock, IdGenerator, SequentialIdGenerator
 from order_fulfillment.domain.payments import PaymentGateway, SimulatedPaymentGateway
@@ -16,6 +16,8 @@ from order_fulfillment.services.inventory import InventoryService
 from order_fulfillment.services.orders import OrderService
 from order_fulfillment.services.payments import PaymentService
 from order_fulfillment.services.pricing import PricingService
+from order_fulfillment.services.shipments import ShipmentService
+from order_fulfillment.services.shipping import ShippingService
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +27,8 @@ class Services:
     pricing: PricingService
     orders: OrderService
     payments: PaymentService
+    shipping: ShippingService
+    shipments: ShipmentService
     dispatcher: OutboxDispatcher
 
 
@@ -39,6 +43,7 @@ def build_services(
     catalog_service = CatalogService(connection, clock)
     inventory_service = InventoryService(connection, clock, reservation_ids)
     pricing_service = PricingService(connection, clock, catalog_service, base_currency)
+    shipping_service = ShippingService(connection, clock, catalog_service, inventory_service, base_currency)
     order_service = OrderService(
         connection,
         clock,
@@ -46,6 +51,7 @@ def build_services(
         catalog_service,
         pricing_service,
         inventory_service,
+        shipping_service,
     )
     payment_service = PaymentService(
         connection,
@@ -61,6 +67,10 @@ def build_services(
         pricing=pricing_service,
         orders=order_service,
         payments=payment_service,
+        shipping=shipping_service,
+        shipments=ShipmentService(
+            connection, clock, SequentialIdGenerator("shp"), shipping_service, inventory_service, order_service
+        ),
         dispatcher=OutboxDispatcher(connection, clock, subscriptions(pricing_service, order_service, payment_service)),
     )
 
@@ -75,4 +85,6 @@ def create_app(services: Services) -> FastAPI:
     app.include_router(outbox.router)
     app.include_router(payments.router)
     app.include_router(pricing.router)
+    app.include_router(shipping.router)
+    app.include_router(shipments.router)
     return app

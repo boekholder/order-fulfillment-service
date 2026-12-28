@@ -75,3 +75,12 @@ class ReservationExpiredError(ConflictError):
     def __init__(self, reservation_id: str) -> None:
         super().__init__(f"reservation {reservation_id!r} has expired")
         self.reservation_id = reservation_id
+
+
+class NothingToFulfillError(ConflictError):
+    code = "nothing_to_fulfill"
+
+    def __init__(self, reservation_id: str, warehouse_code: str) -> None:
+        super().__init__(f"reservation {reservation_id!r} holds no open units in warehouse {warehouse_code!r}")
+        self.reservation_id = reservation_id
+        self.warehouse_code = warehouse_code

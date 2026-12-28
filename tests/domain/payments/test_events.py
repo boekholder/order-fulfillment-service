@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from order_fulfillment.domain.common import Money
-from order_fulfillment.domain.orders import Order, OrderLine, OrderStatus
+from order_fulfillment.domain.orders import LinePart, Order, OrderLine, OrderStatus
 from order_fulfillment.domain.payments import Payment, RefundReason
 from order_fulfillment.domain.payments import events as payment_events
 
@@ -15,10 +15,10 @@ def eur(cents: int) -> Money:
 
 def placed_order() -> Order:
     lines = (
-        OrderLine(1, "CHAIR-OAK-L", 3, eur(4990), eur(1497), eur(500), 1900, eur(2465)),
-        OrderLine(2, "LAMP-BRASS", 2, eur(1290), eur(0), eur(120), 700, eur(172)),
+        OrderLine(1, "CHAIR-OAK-L", 3, eur(4990), eur(1497), eur(500), 1900, eur(2465), (LinePart("CHAIR-OAK-L", 3),)),
+        OrderLine(2, "LAMP-BRASS", 2, eur(1290), eur(0), eur(120), 700, eur(172), (LinePart("LAMP-BRASS", 2),)),
     )
-    return Order("ord-000042", OrderStatus.PLACED, "EUR", None, lines, "res-000017", NOW, NOW)
+    return Order("ord-000042", OrderStatus.PLACED, "EUR", None, lines, "res-000017", "DE-EAST", NOW, NOW)
 
 
 def test_payment_captured_describes_amount_and_gateway_reference() -> None:

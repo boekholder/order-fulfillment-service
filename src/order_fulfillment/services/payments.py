@@ -12,6 +12,7 @@ from order_fulfillment.domain.payments import (
     PaymentGateway,
     PaymentNotFoundError,
     PaymentStatus,
+    Refund,
     RefundReason,
     require_idempotency_key,
     require_payment_token,
@@ -92,18 +93,29 @@ class PaymentService:
             return self._refund(self.get_payment(payment_id), amount, reason, idempotency_key)
 
     def refund_cancelled_order(self, order_id: str) -> Payment | None:
-        """Gives back whatever is left of the payment of a cancelled order.
+        """Gives back what the customer paid for the goods of a cancelled order that were not shipped.
 
-        Does nothing if the order was never paid or nothing is left to refund, so handling the same cancellation
-        twice refunds only once. The refund is keyed by the order, which also keeps two concurrent handlers from both
-        refunding.
+        Every order line gets back the value of its unshipped units, but never more than is still refundable for it,
+        so earlier refunds are taken into account; for an order that never shipped anything this is whatever is left
+        of the payment. Does nothing if the order was never paid or nothing is left to refund. The refund is keyed by
+        the order, so handling the same cancellation twice, or in two concurrent handlers, refunds only once.
         """
+        key = f"order-cancelled:{order_id}"
         with transaction(self._connection):
             payment = self._payments.captured_for_order(order_id)
-            if payment is None or payment.refundable.is_zero():
+            if payment is None or self._payments.refund_by_idempotency_key(key) is not None:
                 return payment
-            key = f"order-cancelled:{order_id}"
-            return self._refund(payment, payment.refundable, RefundReason.ORDER_CANCELLED, key)
+            order = self._orders.get_order(order_id)
+            amounts = {
+                line.line_no: min(line.unshipped_value, payment.refundable_for_line(line.line_no))
+                for line in order.lines
+            }
+            if all(amount.is_zero() for amount in amounts.values()):
+                return payment
+            refunded, refund = payment.refund_lines(
+                self._refund_ids.new_id(), amounts, RefundReason.ORDER_CANCELLED, key, self._clock.now()
+            )
+            return self._store_refund(payment, refunded, refund)
 
     def _capture_new(self, order_id: str, payment_token: str, idempotency_key: str) -> Payment:
         order = self._orders.payable_order(order_id)
@@ -124,8 +136,11 @@ class PaymentService:
 
     def _refund(self, payment: Payment, amount: Money, reason: RefundReason, idempotency_key: str) -> Payment:
         refunded, refund = payment.refund(self._refund_ids.new_id(), amount, reason, idempotency_key, self._clock.now())
+        return self._store_refund(payment, refunded, refund)
+
+    def _store_refund(self, payment: Payment, refunded: Payment, refund: Refund) -> Payment:
         assert payment.gateway_reference is not None
-        self._gateway.refund(idempotency_key, payment.gateway_reference, amount)
+        self._gateway.refund(refund.idempotency_key, payment.gateway_reference, refund.amount)
         self._payments.update(refunded, expected_version=payment.version)
         self._payments.add_refund(payment.id, refund)
         self._outbox.append(payment_events.refund_issued(refunded, refund))

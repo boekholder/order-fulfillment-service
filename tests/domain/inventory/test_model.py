@@ -8,6 +8,7 @@ from order_fulfillment.domain.inventory import (
     InvalidReservationStateError,
     InvalidSkuError,
     InvalidWarehouseError,
+    NothingToFulfillError,
     RequestedItem,
     Reservation,
     ReservationExpiredError,
@@ -230,3 +231,86 @@ class TestReservationTransitions:
 
         assert release_error.value.status == ended.status.value
         assert release_error.value.action == "release"
+
+
+class TestPartialFulfillment:
+    def test_fulfill_warehouse_marks_only_that_warehouses_lines_and_keeps_reservation_confirmed(self) -> None:
+        confirmed = active_reservation().confirm(NOW)
+
+        partial = confirmed.fulfill_warehouse("BER", NOW + timedelta(days=2))
+
+        assert partial.status is ReservationStatus.CONFIRMED
+        assert partial.lines == (
+            ReservationLine("CHAIR-OAK", "BER", 3, fulfilled=True),
+            ReservationLine("CHAIR-OAK", "HAM", 4),
+            ReservationLine("TABLE-ASH", "BER", 2, fulfilled=True),
+        )
+        assert partial.open_lines == (ReservationLine("CHAIR-OAK", "HAM", 4),)
+        assert partial.holds_stock is True
+
+    def test_fulfill_warehouse_fulfills_the_reservation_with_the_last_open_warehouse(self) -> None:
+        partial = active_reservation().confirm(NOW).fulfill_warehouse("HAM", NOW)
+
+        done = partial.fulfill_warehouse("BER", NOW)
+
+        assert done.status is ReservationStatus.FULFILLED
+        assert done.open_lines == ()
+        assert all(line.fulfilled for line in done.lines)
+
+    def test_fulfill_warehouse_is_allowed_on_active_reservation_just_before_expiry(self) -> None:
+        partial = active_reservation().fulfill_warehouse("HAM", EXPIRES - timedelta(microseconds=1))
+
+        assert (partial.status, [line.fulfilled for line in partial.lines]) == (
+            ReservationStatus.ACTIVE,
+            [False, True, False],
+        )
+
+    def test_fulfill_warehouse_raises_reservation_expired_when_active_reservation_is_due(self) -> None:
+        with pytest.raises(ReservationExpiredError):
+            active_reservation().fulfill_warehouse("HAM", EXPIRES)
+
+    def test_fulfill_warehouse_raises_nothing_to_fulfill_when_warehouse_holds_no_line(self) -> None:
+        with pytest.raises(NothingToFulfillError) as raised:
+            active_reservation().fulfill_warehouse("MUC", NOW)
+
+        assert (raised.value.reservation_id, raised.value.warehouse_code) == ("res-000007", "MUC")
+
+    def test_fulfill_warehouse_raises_nothing_to_fulfill_when_warehouse_has_already_shipped(self) -> None:
+        partial = active_reservation().confirm(NOW).fulfill_warehouse("HAM", NOW)
+
+        with pytest.raises(NothingToFulfillError):
+            partial.fulfill_warehouse("HAM", NOW)
+
+    def test_fulfill_warehouse_is_rejected_when_reservation_was_released(self) -> None:
+        with pytest.raises(InvalidReservationStateError):
+            active_reservation().release().fulfill_warehouse("BER", NOW)
+
+    def test_fulfill_marks_the_remaining_open_lines_of_a_partly_fulfilled_reservation(self) -> None:
+        partial = active_reservation().confirm(NOW).fulfill_warehouse("BER", NOW)
+
+        done = partial.fulfill(NOW)
+
+        assert done.status is ReservationStatus.FULFILLED
+        assert [line.fulfilled for line in done.lines] == [True, True, True]
+
+    def test_release_keeps_fulfilled_lines_and_leaves_only_the_others_open(self) -> None:
+        released = active_reservation().confirm(NOW).fulfill_warehouse("BER", NOW).release()
+
+        assert released.status is ReservationStatus.RELEASED
+        assert released.open_lines == (ReservationLine("CHAIR-OAK", "HAM", 4),)
+
+    def test_open_warehouses_lists_warehouses_with_open_lines_in_code_order(self) -> None:
+        reservation = active_reservation()
+
+        assert reservation.open_warehouses == ["BER", "HAM"]
+        assert reservation.confirm(NOW).fulfill_warehouse("BER", NOW).open_warehouses == ["HAM"]
+
+    def test_open_lines_in_lists_the_open_lines_of_one_warehouse(self) -> None:
+        assert active_reservation().open_lines_in("BER") == (
+            ReservationLine("CHAIR-OAK", "BER", 3),
+            ReservationLine("TABLE-ASH", "BER", 2),
+        )
+
+    def test_open_lines_in_and_open_warehouses_are_empty_once_stock_is_no_longer_held(self) -> None:
+        for ended in (active_reservation().release(), active_reservation().expire(EXPIRES)):
+            assert (ended.open_lines_in("BER"), ended.open_warehouses) == ((), [])

@@ -33,7 +33,7 @@ def place(client: TestClient, **body: Any) -> dict[str, Any]:
 
 def standard_order(client: TestClient) -> dict[str, Any]:
     items = [{"sku": "CHAIR-OAK-L", "quantity": 3}, {"sku": "LAMP-BRASS", "quantity": 2}]
-    return place(client, items=items, currency="EUR")
+    return place(client, items=items, currency="EUR", destination="DE-EAST")
 
 
 def test_post_orders_returns_placed_order_with_lines_totals_and_next_actions(client: TestClient) -> None:
@@ -45,6 +45,7 @@ def test_post_orders_returns_placed_order_with_lines_totals_and_next_actions(cli
         "currency": "EUR",
         "coupon_code": None,
         "reservation_id": "res-000001",
+        "destination": "DE-EAST",
         "placed_at": PLACED_AT,
         "updated_at": PLACED_AT,
         "cancellation_reason": None,
@@ -61,6 +62,7 @@ def test_post_orders_returns_placed_order_with_lines_totals_and_next_actions(cli
                 "tax_rate_bp": 1900,
                 "tax": money("28.44"),
                 "gross": money("178.14"),
+                "parts": [{"sku": "CHAIR-OAK-L", "quantity": 3, "shipped": 0}],
             },
             {
                 "line_no": 2,
@@ -73,6 +75,7 @@ def test_post_orders_returns_placed_order_with_lines_totals_and_next_actions(cli
                 "tax_rate_bp": 700,
                 "tax": money("1.81"),
                 "gross": money("27.61"),
+                "parts": [{"sku": "LAMP-BRASS", "quantity": 2, "shipped": 0}],
             },
         ],
         "totals": {
@@ -86,7 +89,13 @@ def test_post_orders_returns_placed_order_with_lines_totals_and_next_actions(cli
 
 
 def test_post_orders_applies_coupon_to_the_totals(client: TestClient) -> None:
-    order = place(client, items=[{"sku": "CHAIR-OAK-L", "quantity": 3}], currency="EUR", coupon_code="SPRING")
+    order = place(
+        client,
+        items=[{"sku": "CHAIR-OAK-L", "quantity": 3}],
+        currency="EUR",
+        destination="DE-EAST",
+        coupon_code="SPRING",
+    )
 
     assert order["coupon_code"] == "SPRING"
     assert order["totals"] == {
@@ -99,7 +108,9 @@ def test_post_orders_applies_coupon_to_the_totals(client: TestClient) -> None:
 
 
 def test_post_orders_returns_409_and_records_nothing_when_stock_is_insufficient(client: TestClient) -> None:
-    response = client.post("/orders", json={"items": [{"sku": "CHAIR-OAK-L", "quantity": 14}], "currency": "EUR"})
+    response = client.post(
+        "/orders", json={"items": [{"sku": "CHAIR-OAK-L", "quantity": 14}], "currency": "EUR", "destination": "DE-EAST"}
+    )
 
     assert response.status_code == 409
     assert response.json()["error"] == "insufficient_stock"
@@ -107,21 +118,25 @@ def test_post_orders_returns_409_and_records_nothing_when_stock_is_insufficient(
 
 
 def test_post_orders_returns_404_when_item_does_not_exist(client: TestClient) -> None:
-    response = client.post("/orders", json={"items": [{"sku": "SOFA-RED", "quantity": 1}], "currency": "EUR"})
+    response = client.post(
+        "/orders", json={"items": [{"sku": "SOFA-RED", "quantity": 1}], "currency": "EUR", "destination": "DE-EAST"}
+    )
 
     assert response.status_code == 404
     assert response.json()["error"] == "unknown_item"
 
 
 def test_post_orders_returns_422_when_no_items_are_given(client: TestClient) -> None:
-    response = client.post("/orders", json={"items": [], "currency": "EUR"})
+    response = client.post("/orders", json={"items": [], "currency": "EUR", "destination": "DE-EAST"})
 
     assert response.status_code == 422
     assert response.json()["error"] == "invalid_order_request"
 
 
 def test_post_orders_returns_422_when_quantity_is_not_an_integer(client: TestClient) -> None:
-    response = client.post("/orders", json={"items": [{"sku": "LAMP-BRASS", "quantity": "2"}], "currency": "EUR"})
+    response = client.post(
+        "/orders", json={"items": [{"sku": "LAMP-BRASS", "quantity": "2"}], "currency": "EUR", "destination": "DE-EAST"}
+    )
 
     assert response.status_code == 422
 
@@ -144,7 +159,7 @@ def test_get_order_returns_404_when_order_does_not_exist(client: TestClient) -> 
 
 def test_get_orders_lists_orders_and_filters_by_status(client: TestClient) -> None:
     standard_order(client)
-    place(client, items=[{"sku": "CHAIR-ASH-M", "quantity": 1}], currency="EUR")
+    place(client, items=[{"sku": "CHAIR-ASH-M", "quantity": 1}], currency="EUR", destination="DE-EAST")
     assert client.post("/orders/ord-000001/cancel").status_code == 200
 
     all_ids = [order["id"] for order in client.get("/orders").json()]

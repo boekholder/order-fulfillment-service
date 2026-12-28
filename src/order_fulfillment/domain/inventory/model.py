@@ -13,6 +13,7 @@ from order_fulfillment.domain.inventory.errors import (
     InvalidReservationStateError,
     InvalidSkuError,
     InvalidWarehouseError,
+    NothingToFulfillError,
     ReservationExpiredError,
 )
 
@@ -94,9 +95,12 @@ class ReservationStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ReservationLine:
+    """Units of one SKU held in one warehouse; ``fulfilled`` once they have left the warehouse."""
+
     sku: str
     warehouse_code: str
     quantity: int
+    fulfilled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +109,9 @@ class Reservation:
 
     An active reservation is valid up to, but not including, ``expires_at``. Confirming it, once the order is paid,
     holds the stock without a time limit; a confirmed reservation never expires.
+
+    The lines of one warehouse leave together and may be fulfilled before those of other warehouses; the reservation
+    is fulfilled once no open line is left. Releasing or expiring a reservation gives back only its open lines.
     """
 
     id: str
@@ -134,6 +141,24 @@ class Reservation:
         """Whether the reserved units are still set aside, i.e. not yet given back or taken out of stock."""
         return self.status in (ReservationStatus.ACTIVE, ReservationStatus.CONFIRMED)
 
+    @property
+    def open_lines(self) -> tuple[ReservationLine, ...]:
+        """The lines whose units have not left their warehouse yet."""
+        return tuple(line for line in self.lines if not line.fulfilled)
+
+    def open_lines_in(self, warehouse_code: str) -> tuple[ReservationLine, ...]:
+        """The open lines of one warehouse, as long as the reservation still holds stock."""
+        if not self.holds_stock:
+            return ()
+        return tuple(line for line in self.open_lines if line.warehouse_code == warehouse_code)
+
+    @property
+    def open_warehouses(self) -> list[str]:
+        """The warehouses that still have units to send off, in code order; none once stock is no longer held."""
+        if not self.holds_stock:
+            return []
+        return sorted({line.warehouse_code for line in self.open_lines})
+
     def total_quantity(self, sku: str) -> int:
         return sum(line.quantity for line in self.lines if line.sku == sku)
 
@@ -157,10 +182,26 @@ class Reservation:
         return replace(self, status=ReservationStatus.EXPIRED)
 
     def fulfill(self, now: datetime) -> Reservation:
+        """Marks every open line as fulfilled."""
+        self._require_fulfillable(now)
+        lines = tuple(replace(line, fulfilled=True) for line in self.lines)
+        return replace(self, status=ReservationStatus.FULFILLED, lines=lines)
+
+    def fulfill_warehouse(self, warehouse_code: str, now: datetime) -> Reservation:
+        """Marks the open lines of one warehouse as fulfilled; the last open warehouse fulfills the reservation."""
+        self._require_fulfillable(now)
+        if not self.open_lines_in(warehouse_code):
+            raise NothingToFulfillError(self.id, warehouse_code)
+        lines = tuple(
+            replace(line, fulfilled=True) if line.warehouse_code == warehouse_code else line for line in self.lines
+        )
+        done = all(line.fulfilled for line in lines)
+        return replace(self, status=ReservationStatus.FULFILLED if done else self.status, lines=lines)
+
+    def _require_fulfillable(self, now: datetime) -> None:
         self._require_status("fulfill", ReservationStatus.ACTIVE, ReservationStatus.CONFIRMED)
         if self.status is ReservationStatus.ACTIVE and now >= self.expires_at:
             raise ReservationExpiredError(self.id)
-        return replace(self, status=ReservationStatus.FULFILLED)
 
     def _require_status(self, action: str, *allowed: ReservationStatus) -> None:
         if self.status not in allowed:

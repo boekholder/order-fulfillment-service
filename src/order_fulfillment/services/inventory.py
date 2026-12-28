@@ -10,6 +10,7 @@ from order_fulfillment.domain.inventory import (
     DuplicateWarehouseError,
     RequestedItem,
     Reservation,
+    ReservationLine,
     ReservationNotFoundError,
     StockLevel,
     UnknownWarehouseError,
@@ -54,6 +55,12 @@ class InventoryService:
             if self._warehouses.get(code) is not None:
                 raise DuplicateWarehouseError(code)
             self._warehouses.add(warehouse)
+        return warehouse
+
+    def get_warehouse(self, code: str) -> Warehouse:
+        warehouse = self._warehouses.get(code)
+        if warehouse is None:
+            raise UnknownWarehouseError(code)
         return warehouse
 
     def list_warehouses(self) -> list[Warehouse]:
@@ -110,12 +117,12 @@ class InventoryService:
         self._require_transaction()
         now = self._clock.now()
         confirmed = self.get_reservation(reservation_id).confirm(now)
-        self._reservations.update_status(confirmed)
+        self._reservations.update(confirmed)
         self._outbox.append(inventory_events.reservation_confirmed(confirmed, now))
         return confirmed
 
     def release(self, reservation_id: str) -> Reservation:
-        """Gives reserved stock back, e.g. when an order is cancelled before shipping."""
+        """Gives reserved stock back, e.g. when an order is cancelled; units that already left stay consumed."""
         with transaction(self._connection):
             return self.release_within_transaction(reservation_id)
 
@@ -123,34 +130,48 @@ class InventoryService:
         """Like ``release``, but as part of a transaction the caller has already opened and will end."""
         self._require_transaction()
         released = self.get_reservation(reservation_id).release()
-        for line in released.lines:
+        for line in released.open_lines:
             self._stock.release(line.warehouse_code, line.sku, line.quantity)
-        self._reservations.update_status(released)
+        self._reservations.update(released)
         self._outbox.append(inventory_events.reservation_released(released, self._clock.now()))
         return released
 
     def fulfill(self, reservation_id: str) -> Reservation:
-        """Takes reserved units out of stock when they leave the warehouse."""
+        """Takes all units still reserved out of stock when they leave their warehouses."""
         now = self._clock.now()
         with transaction(self._connection):
-            fulfilled = self.get_reservation(reservation_id).fulfill(now)
-            for line in fulfilled.lines:
-                self._stock.consume(line.warehouse_code, line.sku, line.quantity)
-            self._reservations.update_status(fulfilled)
-            self._outbox.append(inventory_events.reservation_fulfilled(fulfilled, now))
-        return fulfilled
+            current = self.get_reservation(reservation_id)
+            return self._fulfill(current.fulfill(now), current.open_lines, now)
+
+    def fulfill_warehouse_within_transaction(self, reservation_id: str, warehouse_code: str) -> Reservation:
+        """Takes the units reserved in one warehouse out of stock when they leave it together.
+
+        Runs as part of a transaction the caller has already opened and will end.
+        """
+        self._require_transaction()
+        now = self._clock.now()
+        current = self.get_reservation(reservation_id)
+        fulfilled = current.fulfill_warehouse(warehouse_code, now)
+        return self._fulfill(fulfilled, current.open_lines_in(warehouse_code), now)
 
     def expire_due_reservations(self) -> list[Reservation]:
         with transaction(self._connection):
             return self._expire_due(self._clock.now())
 
+    def _fulfill(self, fulfilled: Reservation, leaving: Sequence[ReservationLine], now: datetime) -> Reservation:
+        for line in leaving:
+            self._stock.consume(line.warehouse_code, line.sku, line.quantity)
+        self._reservations.update(fulfilled)
+        self._outbox.append(inventory_events.reservation_fulfilled(fulfilled, leaving, now))
+        return fulfilled
+
     def _expire_due(self, now: datetime) -> list[Reservation]:
         expired: list[Reservation] = []
         for reservation in self._reservations.due_for_expiry(now):
             ended = reservation.expire(now)
-            for line in ended.lines:
+            for line in ended.open_lines:
                 self._stock.release(line.warehouse_code, line.sku, line.quantity)
-            self._reservations.update_status(ended)
+            self._reservations.update(ended)
             self._outbox.append(inventory_events.reservation_expired(ended, now))
             expired.append(ended)
         return expired
