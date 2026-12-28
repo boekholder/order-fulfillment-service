@@ -9,6 +9,7 @@ from order_fulfillment.persistence.database import (
     create_schema,
     format_timestamp,
     parse_timestamp,
+    read_snapshot,
     transaction,
 )
 
@@ -53,6 +54,48 @@ class TestConnection:
         finally:
             first.close()
             second.close()
+
+
+class TestReadSnapshot:
+    def test_read_snapshot_keeps_seeing_the_state_it_started_with_while_others_commit(self, tmp_path: Path) -> None:
+        reader = connect(tmp_path / "shop.db")
+        writer = connect(tmp_path / "shop.db")
+        try:
+            reader.execute("PRAGMA journal_mode = WAL")
+            create_schema(reader)
+            insert_warehouse(reader, "BER")
+            with read_snapshot(reader):
+                assert count_warehouses(reader) == 1
+                insert_warehouse(writer, "HAM")
+                assert count_warehouses(writer) == 2
+                assert count_warehouses(reader) == 1
+            assert count_warehouses(reader) == 2
+        finally:
+            reader.close()
+            writer.close()
+
+    def test_read_snapshot_discards_anything_written_inside_it(self, connection: sqlite3.Connection) -> None:
+        with read_snapshot(connection):
+            insert_warehouse(connection, "BER")
+
+        assert count_warehouses(connection) == 0
+        assert not connection.in_transaction
+
+    def test_read_snapshot_ends_its_transaction_when_block_raises(self, connection: sqlite3.Connection) -> None:
+        with pytest.raises(LookupError), read_snapshot(connection):
+            raise LookupError("report failed")
+
+        assert not connection.in_transaction
+
+    def test_read_snapshot_raises_runtime_error_when_a_transaction_is_active(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        with transaction(connection):
+            insert_warehouse(connection, "BER")
+            with pytest.raises(RuntimeError, match="already active"), read_snapshot(connection):
+                pass  # pragma: no cover
+
+        assert count_warehouses(connection) == 1
 
 
 class TestTransaction:

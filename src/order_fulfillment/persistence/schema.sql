@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS payments (
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_payments_order_captured ON payments (order_id) WHERE status <> 'DECLINED';
 CREATE INDEX IF NOT EXISTS ix_payments_order ON payments (order_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_payments_created ON payments (created_at);
 
 CREATE TABLE IF NOT EXISTS payment_lines (
     payment_id   TEXT    NOT NULL REFERENCES payments (id),
@@ -288,6 +289,7 @@ CREATE TABLE IF NOT EXISTS refunds (
 );
 
 CREATE INDEX IF NOT EXISTS ix_refunds_payment ON refunds (payment_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_refunds_created ON refunds (created_at);
 
 CREATE TABLE IF NOT EXISTS refund_lines (
     refund_id    TEXT    NOT NULL REFERENCES refunds (id),

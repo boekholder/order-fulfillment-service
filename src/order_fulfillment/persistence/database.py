@@ -41,6 +41,21 @@ def transaction(connection: sqlite3.Connection) -> Iterator[None]:
     connection.execute("COMMIT")
 
 
+@contextmanager
+def read_snapshot(connection: sqlite3.Connection) -> Iterator[None]:
+    """Runs the block in one read transaction, so that all its queries see the same state of the database.
+
+    Nothing is written; the transaction is rolled back at the end, whether the block succeeds or not.
+    """
+    if connection.in_transaction:
+        raise RuntimeError("a transaction is already active on this connection")
+    connection.execute("BEGIN DEFERRED")
+    try:
+        yield
+    finally:
+        connection.execute("ROLLBACK")
+
+
 def format_timestamp(instant: datetime) -> str:
     """Stores instants as UTC text with a fixed width, so that string order equals time order."""
     if instant.utcoffset() is None:
