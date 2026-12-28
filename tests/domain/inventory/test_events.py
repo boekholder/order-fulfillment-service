@@ -39,15 +39,17 @@ def test_stock_reserved_event_occurs_at_creation_and_includes_lines_and_expiry()
     }
 
 
-def test_reservation_end_events_have_distinct_types_and_given_time() -> None:
+def test_reservation_follow_up_events_have_distinct_types_and_given_time() -> None:
     ended = reservation()
     events = [
+        inventory_events.reservation_confirmed(ended, LATER),
         inventory_events.reservation_released(ended, LATER),
         inventory_events.reservation_expired(ended, LATER),
         inventory_events.reservation_fulfilled(ended, LATER),
     ]
 
     assert [event.event_type for event in events] == [
+        "inventory.reservation_confirmed",
         "inventory.reservation_released",
         "inventory.reservation_expired",
         "inventory.reservation_fulfilled",

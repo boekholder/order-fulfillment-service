@@ -73,12 +73,27 @@ class TestMarkPaid:
             "gross_cents": 20575,
         }
 
-    def test_mark_paid_keeps_the_stock_reserved(self, connection: sqlite3.Connection, clock: FixedClock) -> None:
+    def test_mark_paid_confirms_the_reservation_and_keeps_the_stock_reserved(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
         shop = shop_with_order(connection, clock)
+        events_before = len(outbox_types(connection))
 
         paid = shop.orders.mark_paid("ord-000001")
 
-        assert shop.inventory.get_reservation(paid.reservation_id).status is ReservationStatus.ACTIVE
+        assert shop.inventory.get_reservation(paid.reservation_id).status is ReservationStatus.CONFIRMED
+        assert level(shop.inventory, "BER", "CHAIR-OAK-L") == StockLevel("BER", "CHAIR-OAK-L", on_hand=5, reserved=3)
+        assert outbox_types(connection)[events_before:] == ["inventory.reservation_confirmed", "orders.order_paid"]
+
+    def test_mark_paid_keeps_the_stock_reserved_after_the_reservation_time_is_over(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = shop_with_order(connection, clock)
+        paid = shop.orders.mark_paid("ord-000001")
+        clock.set(START + TTL + timedelta(days=4))
+
+        assert shop.inventory.expire_due_reservations() == []
+        assert shop.inventory.get_reservation(paid.reservation_id).status is ReservationStatus.CONFIRMED
         assert level(shop.inventory, "BER", "CHAIR-OAK-L") == StockLevel("BER", "CHAIR-OAK-L", on_hand=5, reserved=3)
 
     def test_mark_paid_is_rejected_and_changes_nothing_when_order_is_already_paid(
@@ -264,7 +279,7 @@ class TestCancelOrder:
 
         assert raised.value.status == "SHIPPED"
         assert shop.orders.get_order("ord-000001").status is OrderStatus.SHIPPED
-        assert shop.inventory.get_reservation(paid.reservation_id).status is ReservationStatus.ACTIVE
+        assert shop.inventory.get_reservation(paid.reservation_id).status is ReservationStatus.CONFIRMED
         assert level(shop.inventory, "BER", "CHAIR-OAK-L") == StockLevel("BER", "CHAIR-OAK-L", on_hand=5, reserved=3)
         assert outbox_types(connection) == events_before
 
@@ -285,3 +300,48 @@ def test_cancel_within_transaction_refuses_to_run_without_an_open_transaction(
 
     assert shop.orders.get_order("ord-000001").status is OrderStatus.PLACED
     assert shop.inventory.get_reservation("res-000001").status is ReservationStatus.ACTIVE
+
+
+class TestCancelForExpiredReservation:
+    def test_cancel_for_expired_reservation_cancels_order_still_awaiting_payment(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = shop_with_order(connection, clock)
+        clock.set(START + TTL)
+        shop.inventory.expire_due_reservations()
+        events_before = len(outbox_types(connection))
+
+        cancelled = shop.orders.cancel_for_expired_reservation("ord-000001")
+
+        assert (cancelled.status, cancelled.cancellation_reason, cancelled.version) == (
+            OrderStatus.CANCELLED,
+            CancellationReason.RESERVATION_EXPIRED,
+            2,
+        )
+        assert shop.orders.get_order("ord-000001") == cancelled
+        assert outbox_types(connection)[events_before:] == ["orders.order_cancelled"]
+
+    def test_cancel_for_expired_reservation_leaves_paid_order_unchanged(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = shop_with_order(connection, clock)
+        paid = shop.orders.mark_paid("ord-000001")
+        events_before = outbox_types(connection)
+
+        assert shop.orders.cancel_for_expired_reservation("ord-000001") == paid
+        assert shop.orders.get_order("ord-000001") == paid
+        assert outbox_types(connection) == events_before
+
+    def test_cancel_for_expired_reservation_leaves_cancelled_order_unchanged(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = shop_with_order(connection, clock)
+        cancelled = shop.orders.cancel_order("ord-000001")
+
+        assert shop.orders.cancel_for_expired_reservation("ord-000001") == cancelled
+
+    def test_cancel_for_expired_reservation_raises_not_found_when_order_is_unknown(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        with pytest.raises(OrderNotFoundError):
+            shop_with_order(connection, clock).orders.cancel_for_expired_reservation("ord-000009")

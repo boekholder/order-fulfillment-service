@@ -55,7 +55,7 @@ class DuplicateReservationError(ConflictError):
     code = "duplicate_reservation"
 
     def __init__(self, order_ref: str) -> None:
-        super().__init__(f"order {order_ref!r} already has an active reservation")
+        super().__init__(f"order {order_ref!r} already has a reservation holding stock")
         self.order_ref = order_ref
 
 

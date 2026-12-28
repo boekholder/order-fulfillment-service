@@ -5,6 +5,7 @@ import pytest
 
 from order_fulfillment.domain.common import FixedClock
 from order_fulfillment.domain.inventory import (
+    DuplicateReservationError,
     InvalidReservationStateError,
     ReservationExpiredError,
     ReservationNotFoundError,
@@ -120,6 +121,79 @@ class TestFulfill:
             service.fulfill(reservation.id)
 
         assert level(service, "HAM", "TABLE") == StockLevel("HAM", "TABLE", on_hand=4, reserved=0)
+
+
+class TestConfirm:
+    def test_confirm_within_transaction_holds_stock_beyond_the_reservation_time_and_writes_event(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        reservation = service.reserve("ord-1", items(CHAIR=8))
+        clock.advance(TTL - timedelta(microseconds=1))
+
+        with transaction(connection):
+            confirmed = service.confirm_within_transaction(reservation.id)
+
+        assert confirmed.status is ReservationStatus.CONFIRMED
+        last = outbox_events(connection)[-1]
+        assert (last.event_type, last.aggregate_id, last.occurred_at) == (
+            "inventory.reservation_confirmed",
+            reservation.id,
+            START + TTL - timedelta(microseconds=1),
+        )
+        clock.advance(timedelta(days=3))
+        assert service.expire_due_reservations() == []
+        assert service.get_reservation(reservation.id) == confirmed
+        assert level(service, "HAM", "CHAIR") == StockLevel("HAM", "CHAIR", on_hand=9, reserved=8)
+
+    def test_confirm_within_transaction_raises_expired_when_reservation_time_is_over(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        reservation = service.reserve("ord-1", items(TABLE=3))
+        clock.advance(TTL)
+
+        with pytest.raises(ReservationExpiredError), transaction(connection):
+            service.confirm_within_transaction(reservation.id)
+
+        assert service.get_reservation(reservation.id).status is ReservationStatus.ACTIVE
+        assert outbox_types(connection)[-1] == "inventory.stock_reserved"
+
+    def test_confirm_within_transaction_raises_runtime_error_without_open_transaction(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        reservation = service.reserve("ord-1", items(TABLE=3))
+
+        with pytest.raises(RuntimeError, match="open transaction"):
+            service.confirm_within_transaction(reservation.id)
+
+        assert service.get_reservation(reservation.id).status is ReservationStatus.ACTIVE
+
+    def test_confirmed_reservation_is_fulfilled_after_the_reservation_time_is_over(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        reservation = service.reserve("ord-1", items(TABLE=3))
+        with transaction(connection):
+            service.confirm_within_transaction(reservation.id)
+        clock.advance(TTL + timedelta(days=2))
+
+        assert service.fulfill(reservation.id).status is ReservationStatus.FULFILLED
+        assert level(service, "HAM", "TABLE") == StockLevel("HAM", "TABLE", on_hand=1, reserved=0)
+
+    def test_reserve_is_rejected_while_the_order_has_a_confirmed_reservation(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        service = stocked_service(connection, clock)
+        reservation = service.reserve("ord-1", items(TABLE=3))
+        with transaction(connection):
+            service.confirm_within_transaction(reservation.id)
+
+        with pytest.raises(DuplicateReservationError):
+            service.reserve("ord-1", items(TABLE=1))
+
+        assert level(service, "HAM", "TABLE") == StockLevel("HAM", "TABLE", on_hand=4, reserved=3)
 
 
 class TestExpireDueReservations:

@@ -150,10 +150,11 @@ class ReservationRepository:
             "UPDATE reservations SET status = ? WHERE id = ?", (reservation.status.value, reservation.id)
         )
 
-    def active_for_order(self, order_ref: str) -> Reservation | None:
+    def holding_stock_for_order(self, order_ref: str) -> Reservation | None:
+        """The reservation that still sets stock aside for the order, active or confirmed."""
         row = self._connection.execute(
             "SELECT id, order_ref, status, created_at, expires_at FROM reservations "
-            "WHERE order_ref = ? AND status = 'ACTIVE' ORDER BY created_at, id LIMIT 1",
+            "WHERE order_ref = ? AND status IN ('ACTIVE', 'CONFIRMED') ORDER BY created_at, id LIMIT 1",
             (order_ref,),
         ).fetchone()
         return None if row is None else self._to_reservation(row)

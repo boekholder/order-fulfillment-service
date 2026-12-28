@@ -160,6 +160,55 @@ class TestReservationTransitions:
         with pytest.raises(ReservationExpiredError):
             active_reservation().fulfill(EXPIRES)
 
+    def test_confirm_marks_reservation_confirmed_just_before_expiry(self) -> None:
+        confirmed = active_reservation().confirm(EXPIRES - timedelta(microseconds=1))
+
+        assert confirmed.status is ReservationStatus.CONFIRMED
+        assert (confirmed.lines, confirmed.expires_at) == (LINES, EXPIRES)
+
+    def test_confirm_raises_reservation_expired_error_when_expiry_time_is_reached(self) -> None:
+        with pytest.raises(ReservationExpiredError) as raised:
+            active_reservation().confirm(EXPIRES)
+
+        assert raised.value.reservation_id == "res-000007"
+
+    def test_confirmed_reservation_is_never_due_for_expiry(self) -> None:
+        assert not active_reservation().confirm(NOW).is_due_for_expiry(EXPIRES + timedelta(days=60))
+
+    def test_confirmed_reservation_cannot_expire_or_be_confirmed_again(self) -> None:
+        confirmed = active_reservation().confirm(NOW)
+
+        with pytest.raises(InvalidReservationStateError) as expire_error:
+            confirmed.expire(EXPIRES + timedelta(days=1))
+        with pytest.raises(InvalidReservationStateError):
+            confirmed.confirm(NOW)
+
+        assert (expire_error.value.status, expire_error.value.action) == ("CONFIRMED", "expire")
+
+    def test_confirmed_reservation_can_be_fulfilled_long_after_the_reservation_time(self) -> None:
+        fulfilled = active_reservation().confirm(NOW).fulfill(EXPIRES + timedelta(days=9))
+
+        assert fulfilled.status is ReservationStatus.FULFILLED
+
+    def test_confirmed_reservation_can_be_released(self) -> None:
+        assert active_reservation().confirm(NOW).release().status is ReservationStatus.RELEASED
+
+    @pytest.mark.parametrize(
+        ("reservation", "holds_stock"),
+        [
+            (active_reservation(), True),
+            (active_reservation().confirm(NOW), True),
+            (active_reservation().release(), False),
+            (active_reservation().expire(EXPIRES), False),
+            (active_reservation().fulfill(NOW), False),
+        ],
+        ids=["active", "confirmed", "released", "expired", "fulfilled"],
+    )
+    def test_holds_stock_is_true_only_while_reservation_is_active_or_confirmed(
+        self, reservation: Reservation, holds_stock: bool
+    ) -> None:
+        assert reservation.holds_stock is holds_stock
+
     @pytest.mark.parametrize(
         "ended",
         [
@@ -176,6 +225,8 @@ class TestReservationTransitions:
             ended.expire(EXPIRES + timedelta(hours=1))
         with pytest.raises(InvalidReservationStateError):
             ended.fulfill(NOW)
+        with pytest.raises(InvalidReservationStateError):
+            ended.confirm(NOW)
 
         assert release_error.value.status == ended.status.value
         assert release_error.value.action == "release"

@@ -88,7 +88,7 @@ class OrderService:
         return order
 
     def mark_paid(self, order_id: str) -> Order:
-        """Records that the order's gross total has been paid."""
+        """Records that the order's gross total has been paid; its stock is then held until it ships or is cancelled."""
         with transaction(self._connection):
             return self.mark_paid_within_transaction(order_id)
 
@@ -97,17 +97,30 @@ class OrderService:
         self._require_transaction()
         current = self.payable_order(order_id)
         paid = current.mark_paid(self._clock.now())
+        self._inventory.confirm_within_transaction(current.reservation_id)
         self._store(current, paid, OrderAction.PAY)
         return paid
 
     def cancel_order(self, order_id: str, reason: CancellationReason = CancellationReason.CUSTOMER_REQUEST) -> Order:
         """Cancels the order and gives its reserved stock back.
 
-        Stock is only released while the reservation is still active; an expired reservation has already freed it.
+        Stock is only released while the reservation still holds it; an expired reservation has already freed it.
         Refunding a paid order is up to the payments module, which reacts to the cancellation event.
         """
         with transaction(self._connection):
             return self.cancel_within_transaction(order_id, reason)
+
+    def cancel_for_expired_reservation(self, order_id: str) -> Order:
+        """Cancels an order that is still awaiting payment once its reservation has expired.
+
+        Orders that are paid or already canceled are returned unchanged: a paid order's stock is confirmed and never
+        expires, and a canceled order needs nothing more.
+        """
+        with transaction(self._connection):
+            order = self.get_order(order_id)
+            if order.status is not OrderStatus.PLACED:
+                return order
+            return self.cancel_within_transaction(order_id, CancellationReason.RESERVATION_EXPIRED)
 
     def cancel_within_transaction(self, order_id: str, reason: CancellationReason) -> Order:
         """Like ``cancel_order``, but as part of a transaction the caller has already opened and will end."""
@@ -115,7 +128,7 @@ class OrderService:
         current = self.get_order(order_id)
         cancelled = current.cancel(reason, self._clock.now())
         reservation = self._inventory.get_reservation(current.reservation_id)
-        if reservation.status is ReservationStatus.ACTIVE:
+        if reservation.holds_stock:
             self._inventory.release_within_transaction(reservation.id)
         self._store(current, cancelled, OrderAction.CANCEL)
         return cancelled

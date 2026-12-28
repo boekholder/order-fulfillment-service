@@ -60,8 +60,12 @@ class TestCapture:
         shop.payments.capture("ord-000001", "tok_visa", "key-1")
 
         events = outbox_events(connection)[events_before:]
-        assert [event.event_type for event in events] == ["orders.order_paid", "payments.payment_captured"]
-        assert events[1].payload == {
+        assert [event.event_type for event in events] == [
+            "inventory.reservation_confirmed",
+            "orders.order_paid",
+            "payments.payment_captured",
+        ]
+        assert events[2].payload == {
             "payment_id": "pay-000001",
             "order_id": "ord-000001",
             "currency": "EUR",
@@ -69,12 +73,14 @@ class TestCapture:
             "gateway_reference": "ch-000001",
         }
 
-    def test_capture_keeps_the_stock_reserved(self, connection: sqlite3.Connection, clock: FixedClock) -> None:
+    def test_capture_confirms_the_reservation_and_keeps_the_stock_reserved(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
         shop = payment_shop(connection, clock)
 
         shop.payments.capture("ord-000001", "tok_visa", "key-1")
 
-        assert shop.inventory.get_reservation("res-000001").status is ReservationStatus.ACTIVE
+        assert shop.inventory.get_reservation("res-000001").status is ReservationStatus.CONFIRMED
         assert level(shop.inventory, "BER", "CHAIR-OAK-L") == StockLevel("BER", "CHAIR-OAK-L", on_hand=5, reserved=3)
 
     def test_capture_succeeds_one_second_before_the_reservation_runs_out(

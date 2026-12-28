@@ -1,13 +1,26 @@
 CREATE TABLE IF NOT EXISTS outbox (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_type   TEXT    NOT NULL,
-    aggregate_id TEXT    NOT NULL,
-    occurred_at  TEXT    NOT NULL,
-    payload      TEXT    NOT NULL,
-    dispatched_at TEXT
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type      TEXT    NOT NULL,
+    aggregate_id    TEXT    NOT NULL,
+    occurred_at     TEXT    NOT NULL,
+    payload         TEXT    NOT NULL,
+    dispatched_at   TEXT,
+    attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TEXT,
+    last_error      TEXT,
+    dead_at         TEXT,
+    CHECK (dispatched_at IS NULL OR dead_at IS NULL)
 );
 
 CREATE INDEX IF NOT EXISTS ix_outbox_pending ON outbox (id) WHERE dispatched_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_outbox_open_by_aggregate ON outbox (aggregate_id, id) WHERE dispatched_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS outbox_deliveries (
+    outbox_id    INTEGER NOT NULL REFERENCES outbox (id),
+    handler      TEXT    NOT NULL,
+    delivered_at TEXT    NOT NULL,
+    PRIMARY KEY (outbox_id, handler)
+);
 
 CREATE TABLE IF NOT EXISTS warehouses (
     code     TEXT    PRIMARY KEY,
@@ -28,7 +41,7 @@ CREATE INDEX IF NOT EXISTS ix_stock_levels_sku ON stock_levels (sku);
 CREATE TABLE IF NOT EXISTS reservations (
     id         TEXT PRIMARY KEY,
     order_ref  TEXT NOT NULL,
-    status     TEXT NOT NULL CHECK (status IN ('ACTIVE', 'RELEASED', 'EXPIRED', 'FULFILLED')),
+    status     TEXT NOT NULL CHECK (status IN ('ACTIVE', 'CONFIRMED', 'RELEASED', 'EXPIRED', 'FULFILLED')),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );

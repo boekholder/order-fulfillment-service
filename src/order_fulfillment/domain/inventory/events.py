@@ -7,6 +7,7 @@ from order_fulfillment.domain.inventory.model import Reservation, StockLevel
 
 STOCK_RECEIVED = "inventory.stock_received"
 STOCK_RESERVED = "inventory.stock_reserved"
+RESERVATION_CONFIRMED = "inventory.reservation_confirmed"
 RESERVATION_RELEASED = "inventory.reservation_released"
 RESERVATION_EXPIRED = "inventory.reservation_expired"
 RESERVATION_FULFILLED = "inventory.reservation_fulfilled"
@@ -30,6 +31,10 @@ def stock_reserved(reservation: Reservation) -> DomainEvent:
     payload = _reservation_payload(reservation)
     payload["expires_at"] = reservation.expires_at.isoformat()
     return DomainEvent(STOCK_RESERVED, reservation.id, reservation.created_at, payload)
+
+
+def reservation_confirmed(reservation: Reservation, occurred_at: datetime) -> DomainEvent:
+    return DomainEvent(RESERVATION_CONFIRMED, reservation.id, occurred_at, _reservation_payload(reservation))
 
 
 def reservation_released(reservation: Reservation, occurred_at: datetime) -> DomainEvent:

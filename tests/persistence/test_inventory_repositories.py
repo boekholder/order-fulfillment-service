@@ -192,17 +192,31 @@ class TestReservationRepository:
         assert reservations.get("res-1") == reservation("res-1", "ord-1").release()
         assert reservations.get("res-2") == reservation("res-2", "ord-2")
 
-    def test_active_for_order_ignores_ended_reservations_of_the_same_order(
+    def test_holding_stock_for_order_ignores_ended_reservations_of_the_same_order(
         self, reservations: ReservationRepository
     ) -> None:
         reservations.add(reservation("res-1", "ord-1"))
         reservations.update_status(reservation("res-1", "ord-1").release())
-        assert reservations.active_for_order("ord-1") is None
+        assert reservations.holding_stock_for_order("ord-1") is None
 
         reservations.add(reservation("res-2", "ord-1"))
         reservations.add(reservation("res-3", "ord-3"))
 
-        assert reservations.active_for_order("ord-1") == reservation("res-2", "ord-1")
+        assert reservations.holding_stock_for_order("ord-1") == reservation("res-2", "ord-1")
+
+    def test_holding_stock_for_order_finds_confirmed_reservation(self, reservations: ReservationRepository) -> None:
+        confirmed = reservation("res-1", "ord-1").confirm(NOW)
+        reservations.add(reservation("res-1", "ord-1"))
+        reservations.update_status(confirmed)
+
+        assert reservations.holding_stock_for_order("ord-1") == confirmed
+
+    def test_due_for_expiry_skips_confirmed_reservations(self, reservations: ReservationRepository) -> None:
+        reservations.add(reservation("res-1", "ord-1"))
+        reservations.update_status(reservation("res-1", "ord-1").confirm(NOW))
+        reservations.add(reservation("res-2", "ord-2"))
+
+        assert [r.id for r in reservations.due_for_expiry(NOW + timedelta(days=30))] == ["res-2"]
 
     def test_due_for_expiry_includes_reservations_expiring_exactly_now_ordered_by_expiry(
         self, reservations: ReservationRepository

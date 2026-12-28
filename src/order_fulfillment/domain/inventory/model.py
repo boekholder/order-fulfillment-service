@@ -86,6 +86,7 @@ def requested_quantities(items: Sequence[RequestedItem]) -> dict[str, int]:
 
 class ReservationStatus(StrEnum):
     ACTIVE = "ACTIVE"
+    CONFIRMED = "CONFIRMED"
     RELEASED = "RELEASED"
     EXPIRED = "EXPIRED"
     FULFILLED = "FULFILLED"
@@ -102,7 +103,8 @@ class ReservationLine:
 class Reservation:
     """Stock held for one order until it is fulfilled, released or expires.
 
-    A reservation is valid up to, but not including, ``expires_at``.
+    An active reservation is valid up to, but not including, ``expires_at``. Confirming it, once the order is paid,
+    holds the stock without a time limit; a confirmed reservation never expires.
     """
 
     id: str
@@ -127,28 +129,39 @@ class Reservation:
             raise InvalidReservationRequestError("a reservation needs at least one line")
         return cls(reservation_id, order_ref, ReservationStatus.ACTIVE, tuple(lines), now, now + ttl)
 
+    @property
+    def holds_stock(self) -> bool:
+        """Whether the reserved units are still set aside, i.e. not yet given back or taken out of stock."""
+        return self.status in (ReservationStatus.ACTIVE, ReservationStatus.CONFIRMED)
+
     def total_quantity(self, sku: str) -> int:
         return sum(line.quantity for line in self.lines if line.sku == sku)
 
     def is_due_for_expiry(self, now: datetime) -> bool:
         return self.status is ReservationStatus.ACTIVE and now >= self.expires_at
 
+    def confirm(self, now: datetime) -> Reservation:
+        self._require_status("confirm", ReservationStatus.ACTIVE)
+        if now >= self.expires_at:
+            raise ReservationExpiredError(self.id)
+        return replace(self, status=ReservationStatus.CONFIRMED)
+
     def release(self) -> Reservation:
-        self._require_active("release")
+        self._require_status("release", ReservationStatus.ACTIVE, ReservationStatus.CONFIRMED)
         return replace(self, status=ReservationStatus.RELEASED)
 
     def expire(self, now: datetime) -> Reservation:
-        self._require_active("expire")
+        self._require_status("expire", ReservationStatus.ACTIVE)
         if now < self.expires_at:
             raise InvalidReservationStateError(self.id, "ACTIVE (not yet due)", "expire")
         return replace(self, status=ReservationStatus.EXPIRED)
 
     def fulfill(self, now: datetime) -> Reservation:
-        self._require_active("fulfill")
-        if now >= self.expires_at:
+        self._require_status("fulfill", ReservationStatus.ACTIVE, ReservationStatus.CONFIRMED)
+        if self.status is ReservationStatus.ACTIVE and now >= self.expires_at:
             raise ReservationExpiredError(self.id)
         return replace(self, status=ReservationStatus.FULFILLED)
 
-    def _require_active(self, action: str) -> None:
-        if self.status is not ReservationStatus.ACTIVE:
+    def _require_status(self, action: str, *allowed: ReservationStatus) -> None:
+        if self.status not in allowed:
             raise InvalidReservationStateError(self.id, self.status.value, action)

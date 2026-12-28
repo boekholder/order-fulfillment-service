@@ -86,7 +86,7 @@ class InventoryService:
         requested = requested_quantities(items)
         now = self._clock.now()
         self._expire_due(now)
-        if self._reservations.active_for_order(order_ref) is not None:
+        if self._reservations.holding_stock_for_order(order_ref) is not None:
             raise DuplicateReservationError(order_ref)
         lines = allocate(requested, self._stock.candidates_for(requested.keys()))
         for line in lines:
@@ -101,6 +101,18 @@ class InventoryService:
         if reservation is None:
             raise ReservationNotFoundError(reservation_id)
         return reservation
+
+    def confirm_within_transaction(self, reservation_id: str) -> Reservation:
+        """Holds the reserved stock without a time limit, as part of a transaction the caller has opened.
+
+        Used once the order is paid: from then on the stock must not run out, however long shipping takes.
+        """
+        self._require_transaction()
+        now = self._clock.now()
+        confirmed = self.get_reservation(reservation_id).confirm(now)
+        self._reservations.update_status(confirmed)
+        self._outbox.append(inventory_events.reservation_confirmed(confirmed, now))
+        return confirmed
 
     def release(self, reservation_id: str) -> Reservation:
         """Gives reserved stock back, e.g. when an order is cancelled before shipping."""

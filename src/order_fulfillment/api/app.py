@@ -5,10 +5,12 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 
-from order_fulfillment.api import catalog, inventory, orders, payments, pricing
+from order_fulfillment.api import catalog, inventory, orders, outbox, payments, pricing
 from order_fulfillment.api.errors import register_error_handlers
 from order_fulfillment.domain.common import Clock, IdGenerator, SequentialIdGenerator
 from order_fulfillment.domain.payments import PaymentGateway, SimulatedPaymentGateway
+from order_fulfillment.events.dispatcher import OutboxDispatcher
+from order_fulfillment.events.handlers import subscriptions
 from order_fulfillment.services.catalog import CatalogService
 from order_fulfillment.services.inventory import InventoryService
 from order_fulfillment.services.orders import OrderService
@@ -23,6 +25,7 @@ class Services:
     pricing: PricingService
     orders: OrderService
     payments: PaymentService
+    dispatcher: OutboxDispatcher
 
 
 def build_services(
@@ -58,6 +61,7 @@ def build_services(
         pricing=pricing_service,
         orders=order_service,
         payments=payment_service,
+        dispatcher=OutboxDispatcher(connection, clock, subscriptions(pricing_service, order_service, payment_service)),
     )
 
 
@@ -68,6 +72,7 @@ def create_app(services: Services) -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(inventory.router)
     app.include_router(orders.router)
+    app.include_router(outbox.router)
     app.include_router(payments.router)
     app.include_router(pricing.router)
     return app
