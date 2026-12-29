@@ -15,3 +15,5 @@ wheels/
 
 # Agents
 CLAUDE.md
+# Mutation testing
+mutants/

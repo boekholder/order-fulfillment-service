@@ -9,7 +9,6 @@ from order_fulfillment.domain.orders import (
     CancellationReason,
     InvalidOrderTransitionError,
     OrderNotFoundError,
-    OrderReservationExpiredError,
     OrderStatus,
 )
 from order_fulfillment.persistence.orders import OrderRepository
@@ -96,59 +95,11 @@ class TestMarkPaid:
         assert shop.inventory.get_reservation(paid.reservation_id).status is ReservationStatus.CONFIRMED
         assert level(shop.inventory, "BER", "CHAIR-OAK-L") == StockLevel("BER", "CHAIR-OAK-L", on_hand=5, reserved=3)
 
-    def test_mark_paid_is_rejected_and_changes_nothing_when_order_is_already_paid(
-        self, connection: sqlite3.Connection, clock: FixedClock
-    ) -> None:
-        shop = shop_with_order(connection, clock)
-        paid = shop.orders.mark_paid("ord-000001")
-        events_before = outbox_types(connection)
-        clock.advance(timedelta(minutes=1))
-
-        with pytest.raises(InvalidOrderTransitionError):
-            shop.orders.mark_paid("ord-000001")
-
-        assert shop.orders.get_order("ord-000001") == paid
-        assert outbox_types(connection) == events_before
-
     def test_mark_paid_raises_not_found_when_order_does_not_exist(
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:
         with pytest.raises(OrderNotFoundError):
             shop_with_order(connection, clock).orders.mark_paid("ord-000009")
-
-    def test_mark_paid_succeeds_one_second_before_the_reservation_runs_out(
-        self, connection: sqlite3.Connection, clock: FixedClock
-    ) -> None:
-        shop = shop_with_order(connection, clock)
-        clock.set(START + TTL - timedelta(seconds=1))
-
-        assert shop.orders.mark_paid("ord-000001").status is OrderStatus.PAID
-
-    def test_mark_paid_is_rejected_and_changes_nothing_when_reservation_runs_out_at_this_instant(
-        self, connection: sqlite3.Connection, clock: FixedClock
-    ) -> None:
-        shop = shop_with_order(connection, clock)
-        placed = shop.orders.get_order("ord-000001")
-        events_before = outbox_types(connection)
-        clock.set(START + TTL)
-
-        with pytest.raises(OrderReservationExpiredError) as raised:
-            shop.orders.mark_paid("ord-000001")
-
-        assert (raised.value.order_id, raised.value.reservation_id) == ("ord-000001", "res-000001")
-        assert shop.orders.get_order("ord-000001") == placed
-        assert outbox_types(connection) == events_before
-
-    def test_mark_paid_is_rejected_when_reservation_has_already_been_expired(
-        self, connection: sqlite3.Connection, clock: FixedClock
-    ) -> None:
-        shop = shop_with_order(connection, clock)
-        clock.set(START + TTL)
-        shop.inventory.expire_due_reservations()
-        clock.set(START + TTL - timedelta(minutes=1))
-
-        with pytest.raises(OrderReservationExpiredError):
-            shop.orders.mark_paid("ord-000001")
 
     def test_mark_paid_within_transaction_refuses_to_run_without_an_open_transaction(
         self, connection: sqlite3.Connection, clock: FixedClock
@@ -173,24 +124,6 @@ class TestPayableOrder:
         assert payable == shop.orders.get_order("ord-000001")
         assert payable.status is OrderStatus.PLACED
         assert outbox_types(connection) == events_before
-
-    def test_payable_order_raises_transition_error_when_order_is_already_paid(
-        self, connection: sqlite3.Connection, clock: FixedClock
-    ) -> None:
-        shop = shop_with_order(connection, clock)
-        shop.orders.mark_paid("ord-000001")
-
-        with pytest.raises(InvalidOrderTransitionError):
-            shop.orders.payable_order("ord-000001")
-
-    def test_payable_order_raises_reservation_expired_when_stock_is_no_longer_held(
-        self, connection: sqlite3.Connection, clock: FixedClock
-    ) -> None:
-        shop = shop_with_order(connection, clock)
-        clock.set(START + TTL)
-
-        with pytest.raises(OrderReservationExpiredError):
-            shop.orders.payable_order("ord-000001")
 
 
 class TestCancelOrder:

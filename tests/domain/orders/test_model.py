@@ -9,7 +9,6 @@ from hypothesis import strategies as st
 
 from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.orders import (
-    TRANSITIONS,
     CancellationReason,
     InvalidOrderError,
     InvalidOrderTransitionError,
@@ -231,14 +230,10 @@ class TestPlace:
 
 
 class TestTransitionTable:
-    @pytest.mark.parametrize(("status", "action"), ALL_PAIRS)
-    def test_next_status_follows_the_order_life_cycle_for_every_status_and_action(
-        self, status: OrderStatus, action: OrderAction
-    ) -> None:
-        assert next_status(status, action) == EXPECTED_TRANSITIONS.get((status, action))
+    def test_next_status_follows_the_order_life_cycle_for_every_status_and_action(self) -> None:
+        actual = {pair: next_status(*pair) for pair in ALL_PAIRS}
 
-    def test_transition_table_contains_exactly_the_allowed_transitions(self) -> None:
-        assert dict(TRANSITIONS) == EXPECTED_TRANSITIONS
+        assert actual == {pair: EXPECTED_TRANSITIONS.get(pair) for pair in ALL_PAIRS}
 
     @pytest.mark.parametrize(
         ("status", "actions"),
@@ -444,6 +439,15 @@ class TestUnshippedValue:
         order = mixed_order().record_shipment({"LAMP-BRASS": 3}, LATER)
 
         assert [line.unshipped_value for line in order.lines] == [eur(66667), eur(667)]
+
+    def test_unshipped_value_leaves_the_tied_cent_with_the_shipped_units_when_gross_splits_between_two_cents(
+        self,
+    ) -> None:
+        lamps = OrderLine(1, "LAMP-BRASS", 2, eur(263), eur(0), eur(0), 700, eur(37), (LinePart("LAMP-BRASS", 2),))
+        order = placed_order(status=S.PAID, lines=(lamps,)).record_shipment({"LAMP-BRASS": 1}, LATER)
+
+        assert order.lines[0].gross == eur(563)
+        assert order.lines[0].unshipped_value == eur(281)
 
     def test_unshipped_value_is_zero_once_every_unit_of_a_line_has_shipped(self) -> None:
         order = mixed_order().record_shipment({"LAMP-BRASS": 5}, LATER)

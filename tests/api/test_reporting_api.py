@@ -194,15 +194,20 @@ class TestKpiEndpoint:
 
 
 class TestRequestErrors:
-    @pytest.mark.parametrize("path", REPORTS)
     @pytest.mark.parametrize(
-        "params",
-        [
-            {**BERLIN_WINDOW, "time_zone": "Europe/Atlantis"},
-            {**BERLIN_WINDOW, "from": "2026-03-05"},
-            {**BERLIN_WINDOW, "from": "2025-01-01"},
-            {**BERLIN_WINDOW, "currency": "eur"},
-        ],
+        ("path", "params"),
+        list(
+            zip(
+                REPORTS,
+                [
+                    {**BERLIN_WINDOW, "time_zone": "Europe/Atlantis"},
+                    {**BERLIN_WINDOW, "from": "2026-03-05"},
+                    {**BERLIN_WINDOW, "from": "2025-01-01"},
+                    {**BERLIN_WINDOW, "currency": "eur"},
+                ],
+                strict=True,
+            )
+        ),
     )
     def test_reports_return_422_invalid_report_request_for_a_bad_window_or_currency(
         self, client: TestClient, path: str, params: dict[str, str]

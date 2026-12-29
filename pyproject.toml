@@ -23,6 +23,7 @@ module-name = "order_fulfillment"
 dev = [
     "httpx2>=2.18.1",
     "hypothesis>=6.177.1",
+    "mutmut>=3.10.0",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -54,3 +55,10 @@ target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mutmut]
+source_paths = ["src/order_fulfillment"]
+also_copy = ["tests", "src/order_fulfillment/persistence/schema.sql"]
+pytest_add_cli_args_test_selection = ["tests"]
+mutate_only_covered_lines = true
+on_dependency_change = "rerun"
