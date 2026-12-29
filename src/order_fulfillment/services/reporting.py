@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import date
 
 from order_fulfillment.domain.pricing import is_valid_currency
@@ -16,7 +15,7 @@ from order_fulfillment.domain.reporting import (
     build_kpis,
     build_sales_report,
 )
-from order_fulfillment.persistence.database import read_snapshot
+from order_fulfillment.persistence.database import Connection, read_snapshot
 from order_fulfillment.persistence.reporting import ReportingQueries
 from order_fulfillment.services.catalog import CatalogService
 
@@ -29,7 +28,7 @@ class ReportingService:
     a single snapshot of the database, so its figures fit together even while orders keep coming in.
     """
 
-    def __init__(self, connection: sqlite3.Connection, catalog: CatalogService, base_currency: str = "EUR") -> None:
+    def __init__(self, connection: Connection, catalog: CatalogService, base_currency: str = "EUR") -> None:
         if not is_valid_currency(base_currency):
             raise ValueError(f"invalid base currency: {base_currency!r}")
         self._connection = connection

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
@@ -21,7 +20,7 @@ from order_fulfillment.domain.inventory import (
     require_sku,
 )
 from order_fulfillment.domain.inventory import events as inventory_events
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.inventory import ReservationRepository, StockRepository, WarehouseRepository
 from order_fulfillment.persistence.outbox import OutboxRepository
 
@@ -33,7 +32,7 @@ class InventoryService:
 
     def __init__(
         self,
-        connection: sqlite3.Connection,
+        connection: Connection,
         clock: Clock,
         ids: IdGenerator,
         reservation_ttl: timedelta = DEFAULT_RESERVATION_TTL,

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Collection
 
 from order_fulfillment.domain.catalog import Bundle, BundleComponent, Category, Dimensions, Product, Variant
+from order_fulfillment.persistence.database import Connection, Row
 
 
 class CategoryRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, category: Category) -> None:
@@ -42,7 +42,7 @@ class CategoryRepository:
 
 
 class ProductRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, product: Product) -> None:
@@ -68,7 +68,7 @@ class ProductRepository:
 
 
 class VariantRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, variant: Variant) -> None:
@@ -120,7 +120,7 @@ class VariantRepository:
     def update_active(self, variant: Variant) -> None:
         self._connection.execute("UPDATE variants SET active = ? WHERE sku = ?", (int(variant.active), variant.sku))
 
-    def _to_variant(self, row: sqlite3.Row) -> Variant:
+    def _to_variant(self, row: Row) -> Variant:
         attributes = self._connection.execute(
             "SELECT name, value FROM variant_attributes WHERE sku = ? ORDER BY position", (row["sku"],)
         )
@@ -135,7 +135,7 @@ class VariantRepository:
 
 
 class BundleRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, bundle: Bundle) -> None:
@@ -218,7 +218,7 @@ class BundleRepository:
 class CatalogItemRepository:
     """Queries that treat variants and bundles alike; both share one SKU namespace."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def exists(self, sku: str) -> bool:
@@ -242,11 +242,11 @@ class CatalogItemRepository:
         return {row["sku"]: bool(row["active"]) for row in rows}
 
 
-def _to_category(row: sqlite3.Row) -> Category:
+def _to_category(row: Row) -> Category:
     return Category(row["code"], row["name"], row["parent_code"])
 
 
-def _to_graph(rows: list[sqlite3.Row]) -> dict[str, tuple[BundleComponent, ...]]:
+def _to_graph(rows: list[Row]) -> dict[str, tuple[BundleComponent, ...]]:
     graph: dict[str, list[BundleComponent]] = {}
     for row in rows:
         graph.setdefault(row["bundle_sku"], []).append(BundleComponent(row["component_sku"], row["quantity"]))

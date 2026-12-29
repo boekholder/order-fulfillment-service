@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -8,7 +7,7 @@ from typing import Literal
 
 from order_fulfillment.domain.common import Clock, DomainError, DomainEvent
 from order_fulfillment.events.errors import OutboxEntryNotDeadError, OutboxEntryNotFoundError
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.outbox import OutboxEntry, OutboxRepository
 
 DEFAULT_MAX_ATTEMPTS = 5
@@ -55,7 +54,7 @@ class OutboxDispatcher:
 
     def __init__(
         self,
-        connection: sqlite3.Connection,
+        connection: Connection,
         clock: Clock,
         subscriptions: Sequence[Subscription],
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,

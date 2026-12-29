@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.orders import (
     CancellationReason,
@@ -11,7 +9,7 @@ from order_fulfillment.domain.orders import (
     OrderLine,
     OrderStatus,
 )
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, Row, format_timestamp, parse_timestamp
 
 _ORDER_COLUMNS = (
     "id, status, currency, coupon_code, reservation_id, destination, placed_at, updated_at, version, "
@@ -23,7 +21,7 @@ class OrderRepository:
     """Orders with their lines. Prices never change after the order is placed; updates change the header and the
     shipped quantities of the line parts."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, order: Order) -> None:
@@ -104,7 +102,7 @@ class OrderRepository:
             ).fetchall()
         return [self._to_order(row) for row in rows]
 
-    def _to_order(self, row: sqlite3.Row) -> Order:
+    def _to_order(self, row: Row) -> Order:
         currency = row["currency"]
         line_rows = self._connection.execute(
             "SELECT line_no, sku, quantity, unit_price_cents, line_discount_cents, order_discount_cents, tax_rate_bp, "

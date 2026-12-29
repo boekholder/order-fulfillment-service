@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 
 from fastapi import FastAPI
@@ -11,6 +10,7 @@ from order_fulfillment.domain.common import Clock, IdGenerator, SequentialIdGene
 from order_fulfillment.domain.payments import PaymentGateway, SimulatedPaymentGateway
 from order_fulfillment.events.dispatcher import OutboxDispatcher
 from order_fulfillment.events.handlers import subscriptions
+from order_fulfillment.persistence.database import Connection
 from order_fulfillment.services.catalog import CatalogService
 from order_fulfillment.services.inventory import InventoryService
 from order_fulfillment.services.orders import OrderService
@@ -35,7 +35,7 @@ class Services:
 
 
 def build_services(
-    connection: sqlite3.Connection,
+    connection: Connection,
     clock: Clock,
     reservation_ids: IdGenerator,
     base_currency: str = "EUR",

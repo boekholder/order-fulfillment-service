@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Mapping, Sequence
 
 from order_fulfillment.domain.common import Clock, IdGenerator
@@ -15,7 +14,7 @@ from order_fulfillment.domain.orders import (
     OrderStatus,
 )
 from order_fulfillment.domain.orders import events as order_events
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.orders import OrderRepository
 from order_fulfillment.persistence.outbox import OutboxRepository
 from order_fulfillment.services.catalog import CatalogService
@@ -29,7 +28,7 @@ class OrderService:
 
     def __init__(
         self,
-        connection: sqlite3.Connection,
+        connection: Connection,
         clock: Clock,
         ids: IdGenerator,
         catalog: CatalogService,

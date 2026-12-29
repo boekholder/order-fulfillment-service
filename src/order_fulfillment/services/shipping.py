@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Mapping, Sequence
 from datetime import date, time
 
@@ -29,7 +28,7 @@ from order_fulfillment.domain.shipping import (
     parse_tariff,
     plan_parcel,
 )
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.shipping import (
     DispatchPointRepository,
     HolidayRepository,
@@ -50,7 +49,7 @@ class ShippingService:
 
     def __init__(
         self,
-        connection: sqlite3.Connection,
+        connection: Connection,
         clock: Clock,
         catalog: CatalogService,
         inventory: InventoryService,

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -32,7 +31,7 @@ from order_fulfillment.domain.pricing import (
     tax_rate_for,
 )
 from order_fulfillment.domain.pricing import events as pricing_events
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.outbox import OutboxRepository
 from order_fulfillment.persistence.pricing import (
     DiscountRuleRepository,
@@ -54,7 +53,7 @@ class PricingService:
 
     def __init__(
         self,
-        connection: sqlite3.Connection,
+        connection: Connection,
         clock: Clock,
         catalog: CatalogService,
         base_currency: str = "EUR",

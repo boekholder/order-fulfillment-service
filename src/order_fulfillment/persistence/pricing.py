@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from decimal import Decimal
 
 from order_fulfillment.domain.common import Money
@@ -14,7 +13,7 @@ from order_fulfillment.domain.pricing import (
     PriceList,
     TaxRate,
 )
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, Row, format_timestamp, parse_timestamp
 
 _DISCOUNT_COLUMNS = (
     "code, name, scope, kind, target, percent_bp, amount_cents, currency, priority, exclusive, min_quantity, "
@@ -23,7 +22,7 @@ _DISCOUNT_COLUMNS = (
 
 
 class PriceListRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, price_list: PriceList) -> None:
@@ -54,7 +53,7 @@ class PriceListRepository:
 
 
 class PriceRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def set(self, price_list_code: str, sku: str, unit_price_cents: int) -> None:
@@ -90,7 +89,7 @@ class PriceRepository:
 
 
 class TaxRateRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def set(self, tax_rate: TaxRate) -> None:
@@ -107,7 +106,7 @@ class TaxRateRepository:
 
 
 class ExchangeRateRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def set(self, rate: ExchangeRate) -> None:
@@ -125,7 +124,7 @@ class ExchangeRateRepository:
 
 
 class DiscountRuleRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, rule: DiscountRule) -> None:
@@ -171,16 +170,16 @@ def _period_columns(period: Period) -> tuple[str, str | None]:
     return format_timestamp(period.valid_from), until
 
 
-def _to_period(row: sqlite3.Row) -> Period:
+def _to_period(row: Row) -> Period:
     until = row["valid_until"]
     return Period(parse_timestamp(row["valid_from"]), None if until is None else parse_timestamp(until))
 
 
-def _to_price_list(row: sqlite3.Row) -> PriceList:
+def _to_price_list(row: Row) -> PriceList:
     return PriceList(row["code"], row["name"], row["currency"], row["priority"], _to_period(row))
 
 
-def _to_rule(row: sqlite3.Row) -> DiscountRule:
+def _to_rule(row: Row) -> DiscountRule:
     currency = row["currency"]
     amount = None if row["amount_cents"] is None else Money(row["amount_cents"], currency)
     min_subtotal = None if row["min_subtotal_cents"] is None else Money(row["min_subtotal_cents"], currency)

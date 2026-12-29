@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import date, datetime
 
 from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.reporting import Booking, CategoryFigures, CouponSales, Delivery
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, format_timestamp, parse_timestamp
 
 _CAPTURED_IN_WINDOW = "pay.status <> 'DECLINED' AND pay.currency = ? AND pay.created_at >= ? AND pay.created_at < ?"
 """Payments that took money in the window, whether or not it has been given back since."""
@@ -24,7 +23,7 @@ class ReportingQueries:
     Every query covers the instants from ``start`` (included) to ``end`` (excluded) and the orders in one currency.
     """
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def captured_payments(self, currency: str, start: datetime, end: datetime) -> list[Booking]:

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import date
 
 from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.shipping import ParcelWeight, Shipment, ShipmentLine, ShipmentStatus
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, Row, format_timestamp, parse_timestamp
 
 _SHIPMENT_COLUMNS = (
     "id, order_id, warehouse_code, zone_code, status, actual_grams, volumetric_grams, cost_cents, currency, "
@@ -16,7 +15,7 @@ _SHIPMENT_COLUMNS = (
 class ShipmentRepository:
     """Shipments with their lines and route. Lines and route never change; only the delivery is recorded later."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, shipment: Shipment) -> None:
@@ -70,7 +69,7 @@ class ShipmentRepository:
             ),
         )
 
-    def _to_shipment(self, row: sqlite3.Row) -> Shipment:
+    def _to_shipment(self, row: Row) -> Shipment:
         lines = self._connection.execute(
             "SELECT sku, quantity FROM shipment_lines WHERE shipment_id = ? ORDER BY line_no", (row["id"],)
         )

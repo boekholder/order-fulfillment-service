@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 from order_fulfillment.domain.common import Clock, IdGenerator, Money
 from order_fulfillment.domain.orders import CancellationReason
 from order_fulfillment.domain.payments import (
@@ -18,7 +16,7 @@ from order_fulfillment.domain.payments import (
     require_payment_token,
 )
 from order_fulfillment.domain.payments import events as payment_events
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.outbox import OutboxRepository
 from order_fulfillment.persistence.payments import PaymentRepository
 from order_fulfillment.services.orders import OrderService
@@ -34,7 +32,7 @@ class PaymentService:
 
     def __init__(
         self,
-        connection: sqlite3.Connection,
+        connection: Connection,
         clock: Clock,
         payment_ids: IdGenerator,
         refund_ids: IdGenerator,

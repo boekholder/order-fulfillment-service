@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Collection
 from datetime import datetime
 
@@ -13,7 +12,7 @@ from order_fulfillment.domain.inventory import (
     Warehouse,
     WarehouseStock,
 )
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, Row, format_timestamp, parse_timestamp
 
 
 class StockInconsistencyError(RuntimeError):
@@ -21,7 +20,7 @@ class StockInconsistencyError(RuntimeError):
 
 
 class WarehouseRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, warehouse: Warehouse) -> None:
@@ -42,7 +41,7 @@ class WarehouseRepository:
 class StockRepository:
     """Stock levels. Every change is a single conditional UPDATE, so concurrent writers cannot oversell."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def get(self, warehouse_code: str, sku: str) -> StockLevel | None:
@@ -115,7 +114,7 @@ class StockRepository:
 
 
 class ReservationRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, reservation: Reservation) -> None:
@@ -172,7 +171,7 @@ class ReservationRepository:
         ).fetchall()
         return [self._to_reservation(row) for row in rows]
 
-    def _to_reservation(self, row: sqlite3.Row) -> Reservation:
+    def _to_reservation(self, row: Row) -> Reservation:
         lines = self._connection.execute(
             "SELECT sku, warehouse_code, quantity, fulfilled FROM reservation_lines WHERE reservation_id = ? "
             "ORDER BY line_no",
@@ -191,5 +190,5 @@ class ReservationRepository:
         )
 
 
-def _to_stock_level(row: sqlite3.Row) -> StockLevel:
+def _to_stock_level(row: Row) -> StockLevel:
     return StockLevel(row["warehouse_code"], row["sku"], row["on_hand"], row["reserved"])

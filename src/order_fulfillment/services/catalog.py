@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -37,7 +36,7 @@ from order_fulfillment.persistence.catalog import (
     ProductRepository,
     VariantRepository,
 )
-from order_fulfillment.persistence.database import transaction
+from order_fulfillment.persistence.database import Connection, transaction
 from order_fulfillment.persistence.outbox import OutboxRepository
 
 
@@ -52,7 +51,7 @@ class Discontinuation:
 class CatalogService:
     """Use cases around categories, products, variants and bundles. Every writing method is one transaction."""
 
-    def __init__(self, connection: sqlite3.Connection, clock: Clock) -> None:
+    def __init__(self, connection: Connection, clock: Clock) -> None:
         self._connection = connection
         self._clock = clock
         self._categories = CategoryRepository(connection)

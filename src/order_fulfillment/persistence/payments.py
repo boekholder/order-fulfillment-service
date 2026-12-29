@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 from order_fulfillment.domain.common import Money
 from order_fulfillment.domain.payments import (
     ConcurrentPaymentUpdateError,
@@ -12,7 +10,7 @@ from order_fulfillment.domain.payments import (
     RefundLine,
     RefundReason,
 )
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, Row, format_timestamp, parse_timestamp
 
 _PAYMENT_COLUMNS = (
     "id, order_id, status, currency, amount_cents, idempotency_key, gateway_reference, decline_reason, "
@@ -23,7 +21,7 @@ _PAYMENT_COLUMNS = (
 class PaymentRepository:
     """Payments with their lines and refunds. Lines and refunds are never changed once written."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, payment: Payment) -> None:
@@ -118,7 +116,7 @@ class PaymentRepository:
         ).fetchone()
         return None if row is None else (row["payment_id"], self._to_refund(row, row["currency"]))
 
-    def _to_payment(self, row: sqlite3.Row) -> Payment:
+    def _to_payment(self, row: Row) -> Payment:
         currency = row["currency"]
         line_rows = self._connection.execute(
             "SELECT line_no, amount_cents FROM payment_lines WHERE payment_id = ? ORDER BY line_no", (row["id"],)
@@ -143,7 +141,7 @@ class PaymentRepository:
             version=row["version"],
         )
 
-    def _to_refund(self, row: sqlite3.Row, currency: str) -> Refund:
+    def _to_refund(self, row: Row, currency: str) -> Refund:
         line_rows = self._connection.execute(
             "SELECT line_no, amount_cents FROM refund_lines WHERE refund_id = ? ORDER BY line_no", (row["id"],)
         ).fetchall()

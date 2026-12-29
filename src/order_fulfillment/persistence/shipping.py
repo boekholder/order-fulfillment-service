@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import date, time
 
 from order_fulfillment.domain.common import Money
@@ -13,10 +12,11 @@ from order_fulfillment.domain.shipping import (
     Tariff,
     WeightBracket,
 )
+from order_fulfillment.persistence.database import Connection, Row
 
 
 class HubRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, hub: Hub) -> None:
@@ -32,7 +32,7 @@ class HubRepository:
 
 
 class LaneRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def put(self, lane: Lane) -> None:
@@ -57,7 +57,7 @@ class LaneRepository:
 
 
 class DispatchPointRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def put(self, point: DispatchPoint) -> None:
@@ -83,7 +83,7 @@ class DispatchPointRepository:
 
 
 class ZoneRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, zone: DeliveryZone) -> None:
@@ -104,7 +104,7 @@ class ZoneRepository:
 
 
 class TariffRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def replace(self, tariff: Tariff) -> None:
@@ -126,7 +126,7 @@ class TariffRepository:
 
 
 class HolidayRepository:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def add(self, holiday: Holiday) -> None:
@@ -145,9 +145,9 @@ class HolidayRepository:
         return [Holiday(date.fromisoformat(row["day"]), row["name"]) for row in rows]
 
 
-def _to_dispatch_point(row: sqlite3.Row) -> DispatchPoint:
+def _to_dispatch_point(row: Row) -> DispatchPoint:
     return DispatchPoint(row["warehouse_code"], row["hub_code"], row["time_zone"], time.fromisoformat(row["cutoff"]))
 
 
-def _to_zone(row: sqlite3.Row) -> DeliveryZone:
+def _to_zone(row: Row) -> DeliveryZone:
     return DeliveryZone(row["code"], row["name"], row["hub_code"], row["delivery_days"])

@@ -9,8 +9,13 @@ from pathlib import Path
 
 _TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
+# The database driver is chosen here and nowhere else: repositories and services work with these names and get
+# their connection from ``connect``.
+type Connection = sqlite3.Connection
+type Row = sqlite3.Row
 
-def connect(database: str | Path = ":memory:") -> sqlite3.Connection:
+
+def connect(database: str | Path = ":memory:") -> Connection:
     """Opens a connection in autocommit mode; transactions are started explicitly with ``transaction``."""
     connection = sqlite3.connect(database, autocommit=True, check_same_thread=False, timeout=5.0)
     connection.row_factory = sqlite3.Row
@@ -18,13 +23,13 @@ def connect(database: str | Path = ":memory:") -> sqlite3.Connection:
     return connection
 
 
-def create_schema(connection: sqlite3.Connection) -> None:
+def create_schema(connection: Connection) -> None:
     script = resources.files("order_fulfillment.persistence").joinpath("schema.sql").read_text(encoding="utf-8")
     connection.executescript(script)
 
 
 @contextmanager
-def transaction(connection: sqlite3.Connection) -> Iterator[None]:
+def transaction(connection: Connection) -> Iterator[None]:
     """Runs the block in one write transaction: commit on success, rollback on any exception.
 
     Repositories never commit on their own; the use case that opens the transaction decides. The write lock is taken
@@ -42,7 +47,7 @@ def transaction(connection: sqlite3.Connection) -> Iterator[None]:
 
 
 @contextmanager
-def read_snapshot(connection: sqlite3.Connection) -> Iterator[None]:
+def read_snapshot(connection: Connection) -> Iterator[None]:
     """Runs the block in one read transaction, so that all its queries see the same state of the database.
 
     Nothing is written; the transaction is rolled back at the end, whether the block succeeds or not.

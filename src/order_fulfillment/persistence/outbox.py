@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
 from order_fulfillment.domain.common.events import DomainEvent
-from order_fulfillment.persistence.database import format_timestamp, parse_timestamp
+from order_fulfillment.persistence.database import Connection, Row, format_timestamp, parse_timestamp
 
 _ENTRY_COLUMNS = "id, event_type, aggregate_id, occurred_at, payload, attempts, last_error, next_attempt_at, dead_at"
 
@@ -29,7 +28,7 @@ class OutboxEntry:
 class OutboxRepository:
     """Events waiting to be dispatched. ``id`` is assigned on append and defines the dispatch order."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
     def append(self, event: DomainEvent) -> int:
@@ -120,7 +119,7 @@ class OutboxRepository:
         )
 
 
-def _to_entry(row: sqlite3.Row) -> OutboxEntry:
+def _to_entry(row: Row) -> OutboxEntry:
     event = DomainEvent(
         event_type=row["event_type"],
         aggregate_id=row["aggregate_id"],
