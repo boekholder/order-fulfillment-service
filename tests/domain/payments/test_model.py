@@ -313,6 +313,14 @@ class TestRefundLines:
         with pytest.raises(InvalidPaymentRequestError, match="must be positive"):
             captured_payment().refund_lines("rfd-1", {1: eur(0)}, RefundReason.ORDER_CANCELLED, "key-c", LATER)
 
+    def test_refund_lines_accepts_a_refund_of_a_single_cent(self) -> None:
+        payment, refund = captured_payment().refund_lines(
+            "rfd-1", {1: eur(1)}, RefundReason.ORDER_CANCELLED, "key-c", LATER
+        )
+
+        assert refund.amount == eur(1)
+        assert payment.status is PaymentStatus.PARTIALLY_REFUNDED
+
     def test_refund_lines_raises_invalid_state_when_payment_was_declined(self) -> None:
         declined = Payment.declined("pay-000008", placed_order(), "key-capture-2", "insufficient_funds", NOW)
 

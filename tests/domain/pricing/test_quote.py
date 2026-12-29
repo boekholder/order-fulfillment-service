@@ -48,6 +48,18 @@ def rule(code: str, scope: DiscountScope, percent_bp: int, target: str | None = 
     )
 
 
+def fixed_item_rule(code: str, sku: str, cents: int) -> DiscountRule:
+    return DiscountRule(
+        code=code,
+        name=code.title(),
+        scope=DiscountScope.ITEM,
+        kind=DiscountKind.FIXED_AMOUNT,
+        period=ALWAYS,
+        target=sku,
+        amount=eur(cents),
+    )
+
+
 class TestWithoutDiscounts:
     def test_quote_prices_each_line_and_adds_tax_per_line(self) -> None:
         quote = build_quote([item("CHAIR-OAK-L", 3, 4990), item("LAMP-BRASS", 2, 1290, LIGHT, 700)], [], NOW, "EUR")
@@ -184,6 +196,27 @@ class TestDiscounts:
 
         assert with_coupon.discount_total == eur(499)
         assert without.discount_total == eur(0)
+
+    def test_coupon_line_discount_applies_only_when_coupon_is_given(self) -> None:
+        rules = [rule("SIT", DiscountScope.CATEGORY, 2000, "CHAIRS", coupon_code="SIT-26")]
+        lines = [item("CHAIR-OAK-L", 3, 4990), item("LAMP-BRASS", 2, 1290, LIGHT)]
+
+        with_coupon = build_quote(lines, rules, NOW, "EUR", "SIT-26")
+        without = build_quote(lines, rules, NOW, "EUR")
+
+        assert [line.line_discounts for line in with_coupon.lines] == [(AppliedDiscount("SIT", eur(2994)),), ()]
+        assert without.discount_total == eur(0)
+
+    def test_fixed_line_discount_counts_once_per_unit_and_never_exceeds_the_line(self) -> None:
+        rules = [fixed_item_rule("OAK-OFF", "CHAIR-OAK-L", 350), fixed_item_rule("LAMP-OFF", "LAMP-BRASS", 1500)]
+
+        quote = build_quote([item("CHAIR-OAK-L", 3, 4990), item("LAMP-BRASS", 2, 1290, LIGHT, 700)], rules, NOW, "EUR")
+
+        oak, lamp = quote.lines
+        assert oak.line_discounts == (AppliedDiscount("OAK-OFF", eur(1050)),)
+        assert (oak.net, oak.tax) == (eur(13920), eur(2645))
+        assert lamp.line_discounts == (AppliedDiscount("LAMP-OFF", eur(2580)),)
+        assert (lamp.net, lamp.tax) == (eur(0), eur(0))
 
 
 line_inputs = st.lists(

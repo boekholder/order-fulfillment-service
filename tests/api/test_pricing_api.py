@@ -181,6 +181,29 @@ class TestDiscountEndpoints:
         assert created.json() == expected
         assert priced.get("/discounts/BIG").json() == expected
 
+    def test_post_discount_keeps_target_percentage_minimum_quantity_and_end_of_an_item_rule(
+        self, priced: TestClient
+    ) -> None:
+        body = {
+            "code": "OAK-3",
+            "name": "Three oak chairs",
+            "scope": "ITEM",
+            "kind": "PERCENTAGE",
+            "target": "CHAIR-OAK-L",
+            "percent_bp": 1250,
+            "min_quantity": 3,
+            "priority": 2,
+            "valid_from": SINCE,
+            "valid_until": "2026-06-30T22:00:00Z",
+        }
+
+        created = priced.post("/discounts", json=body)
+
+        expected = {**body, "amount": None, "exclusive": False, "min_subtotal": None, "coupon_code": None}
+        assert created.status_code == 201
+        assert created.json() == expected
+        assert priced.get("/discounts/OAK-3").json() == expected
+
     def test_post_discount_returns_409_when_code_exists(self, priced: TestClient) -> None:
         priced.post("/discounts", json=ORDER_RULE)
 
@@ -273,6 +296,7 @@ class TestQuoteEndpoint:
             items=[{"sku": "CHAIR-OAK-L", "quantity": 3}, {"sku": "LAMP-BRASS", "quantity": 1}],
         )
 
+        assert result["coupon_code"] == "BIG-26"
         assert result["order_discounts"] == [{"rule_code": "BIG", "amount": money("15.00")}]
         assert [line["order_discount"] for line in result["lines"]] == [money("13.81"), money("1.19")]
         assert result["totals"]["net"] == money("147.60")

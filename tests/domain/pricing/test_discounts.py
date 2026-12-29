@@ -121,6 +121,9 @@ class TestValidation:
     def test_percentage_rule_accepts_one_hundred_percent(self) -> None:
         assert pct("FREE", 10_000).percent_bp == 10_000
 
+    def test_order_rule_accepts_a_minimum_subtotal_of_a_single_cent(self) -> None:
+        assert order_pct("BIG", 500, min_subtotal=eur(1)).min_subtotal == eur(1)
+
     def test_currency_comes_from_amount_or_minimum_subtotal_and_is_none_for_plain_percentages(self) -> None:
         assert off("FIVE", Money(500, "CHF")).currency == "CHF"
         assert order_pct("BIG", 500, min_subtotal=Money(20000, "USD")).currency == "USD"

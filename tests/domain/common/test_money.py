@@ -132,6 +132,9 @@ class TestMultiply:
             # negative ties: HALF_UP rounds away from zero
             (-1150, Decimal("0.19"), -219, -218),
             (-1050, Decimal("0.19"), -200, -200),
+            # the smallest ties: half a cent either way
+            (1, Decimal("0.5"), 1, 0),
+            (-1, Decimal("0.5"), -1, 0),
             # exact results are not rounded at all
             (2000, Decimal("0.19"), 380, 380),
         ],

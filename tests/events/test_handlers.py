@@ -14,6 +14,7 @@ from order_fulfillment.persistence.outbox import OutboxRepository
 from order_fulfillment.services.inventory import DEFAULT_RESERVATION_TTL
 from order_fulfillment.services.pricing import PricingService
 from tests.conftest import START
+from tests.services.catalog_support import parts
 from tests.services.inventory_support import outbox_events
 from tests.services.orders_support import count_rows, order_shop
 from tests.services.shipments_support import ORDER_ITEMS
@@ -218,3 +219,12 @@ class TestPriceCache:
         services.dispatcher.dispatch()
 
         assert (stale, services.pricing.price_of("CHAIR-OAK-L", "EUR")) == (eur(4990), eur(5190))
+
+    def test_bundle_change_reaches_the_cache_once_events_are_dispatched(self, services: Services) -> None:
+        services.pricing.price_of("SET-PAIR", "EUR")
+        services.catalog.change_bundle_components("SET-PAIR", parts(CHAIR_OAK_L=1, LAMP_BRASS=1))
+        stale = services.pricing.price_of("SET-PAIR", "EUR")
+
+        services.dispatcher.dispatch()
+
+        assert (stale, services.pricing.price_of("SET-PAIR", "EUR")) == (eur(11270), eur(6280))
