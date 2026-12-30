@@ -116,6 +116,21 @@ class TestReservationEndpoints:
             ],
         }
 
+    def test_post_reservation_takes_units_from_lower_priority_value_when_two_warehouses_cover_everything(
+        self, stocked: TestClient
+    ) -> None:
+        assert stocked.post("/warehouses", json={"code": "AUG", "name": "Augsburg", "priority": 3}).status_code == 201
+        assert stocked.post("/warehouses/AUG/stock", json={"sku": "CHAIR", "quantity": 7}).status_code == 200
+
+        body = reserve(stocked, "ord-1", CHAIR=5)
+
+        assert body["lines"] == [{"sku": "CHAIR", "warehouse_code": "BER", "quantity": 5}]
+        assert [(lv["warehouse_code"], lv["available"]) for lv in stocked.get("/stock/CHAIR").json()["levels"]] == [
+            ("AUG", 7),
+            ("BER", 1),
+            ("HAM", 9),
+        ]
+
     def test_post_reservation_returns_409_with_details_when_stock_is_insufficient(self, stocked: TestClient) -> None:
         response = stocked.post(
             "/reservations", json={"order_ref": "ord-1", "items": [{"sku": "TABLE", "quantity": 5}]}

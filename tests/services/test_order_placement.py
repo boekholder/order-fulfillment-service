@@ -116,6 +116,20 @@ class TestPlaceOrder:
         assert order.gross_total == eur(18518)
         assert shop.orders.get_order(order.id) == order
 
+    def test_place_order_rounds_line_tax_of_half_a_cent_up(
+        self, connection: sqlite3.Connection, clock: FixedClock
+    ) -> None:
+        shop = order_shop(connection, clock)
+
+        order = shop.orders.place_order([("CHAIR-OAK-L", 5)], "EUR", "DE-EAST")
+
+        assert (order.lines[0].tax, order.net_total, order.tax_total, order.gross_total) == (
+            eur(4741),
+            eur(24950),
+            eur(4741),
+            eur(29691),
+        )
+
     def test_place_order_keeps_agreed_prices_when_list_price_changes_afterwards(
         self, connection: sqlite3.Connection, clock: FixedClock
     ) -> None:

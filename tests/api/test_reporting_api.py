@@ -219,3 +219,12 @@ class TestRequestErrors:
     def test_reports_return_422_when_a_day_is_missing_or_malformed(self, client: TestClient) -> None:
         assert client.get("/reports/kpis", params={"to": "2026-03-04"}).status_code == 422
         assert client.get("/reports/kpis", params={"from": "2026-03-02", "to": "4.3.2026"}).status_code == 422
+
+    def test_get_sales_returns_422_when_window_ends_before_it_starts(self, client: TestClient) -> None:
+        response = client.get("/reports/sales", params={"from": "2026-03-04", "to": "2026-03-02"})
+
+        assert response.status_code == 422
+        assert response.json() == {
+            "error": "invalid_report_request",
+            "message": "the window ends on 2026-03-02, before it starts on 2026-03-04",
+        }

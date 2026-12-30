@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import date
+from datetime import date, time
 
 import pytest
 
@@ -145,6 +145,16 @@ class TestKpis:
         assert (kpis.orders_paid, kpis.sales, kpis.average_order_value) == (4, eur(69528), eur(17382))
         assert (kpis.shipments_dispatched, kpis.shipments_delivered, kpis.shipments_on_time) == (3, 2, 1)
         assert kpis.on_time_rate_bp == 5000
+
+    def test_kpis_judge_punctuality_in_the_time_zone_a_warehouse_was_last_connected_with(
+        self, shop: ReportingShop
+    ) -> None:
+        shop.shipping.connect_warehouse("BER", "H-BER", "UTC", time(15, 0))
+
+        kpis = shop.reporting.kpis(FIRST_DAY, LAST_DAY, BERLIN)
+
+        assert (kpis.shipments_dispatched, kpis.shipments_delivered, kpis.shipments_on_time) == (3, 2, 2)
+        assert kpis.on_time_rate_bp == 10000
 
     def test_kpis_judge_punctuality_in_the_warehouse_time_zone_whatever_the_report_time_zone(
         self, shop: ReportingShop

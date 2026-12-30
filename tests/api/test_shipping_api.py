@@ -160,6 +160,26 @@ class TestNetworkEndpoints:
         assert (response.status_code, response.json()["error"]) == (422, "invalid_shipping_setup")
         assert client.get("/shipping/tariff").json()["brackets"][0] == {"max_grams": 2000, "price": money("4.90")}
 
+    def test_put_tariff_accepts_neighbouring_brackets_with_the_same_price(self, client: TestClient) -> None:
+        brackets = [
+            {"max_grams": 5000, "price": money("6.90")},
+            {"max_grams": 20000, "price": money("6.90")},
+            {"max_grams": 40000, "price": money("24.90")},
+        ]
+
+        response = client.put("/shipping/tariff", json={"brackets": brackets})
+
+        assert (response.status_code, response.json()) == (200, {"brackets": brackets})
+        assert client.get("/shipping/tariff").json() == {"brackets": brackets}
+
+    def test_put_tariff_keeps_bracket_prices_to_the_cent(self, client: TestClient) -> None:
+        brackets = [{"max_grams": 2000, "price": money("1.15")}, {"max_grams": 10000, "price": money("8.90")}]
+
+        response = client.put("/shipping/tariff", json={"brackets": brackets})
+
+        assert (response.status_code, response.json()) == (200, {"brackets": brackets})
+        assert client.get("/shipping/tariff").json() == {"brackets": brackets}
+
     def test_post_holiday_returns_201_and_rejects_the_same_day_twice(self, client: TestClient) -> None:
         body = {"day": "2026-05-01", "name": "Labour Day"}
 
@@ -211,6 +231,35 @@ class TestShipmentEndpoints:
         assert (response.status_code, response.json()) == (201, ham_shipment())
         assert client.get("/shipments/shp-000001").json() == ham_shipment()
         assert client.get("/orders/ord-000001/shipments").json() == [ham_shipment()]
+
+    def test_post_shipment_promises_delivery_after_a_holiday(self, client: TestClient) -> None:
+        holiday = client.post("/shipping/holidays", json={"day": "2026-03-04", "name": "Local holiday"})
+        assert holiday.status_code == 201
+
+        response = ship(client, "HAM")
+
+        assert response.status_code == 201
+        assert (response.json()["dispatch_date"], response.json()["promised_date"]) == ("2026-03-02", "2026-03-09")
+
+    def test_get_shipping_plan_serves_the_rest_from_the_warehouse_that_covers_most_of_it(
+        self, client: TestClient
+    ) -> None:
+        assert client.post("/warehouses", json={"code": "LEJ", "name": "Leipzig", "priority": 3}).status_code == 201
+        for sku in ("CHAIR-ASH-M", "LAMP-BRASS"):
+            assert client.post("/warehouses/LEJ/stock", json={"sku": sku, "quantity": 2}).status_code == 200
+        dispatch = {"hub_code": "H-LEJ", "time_zone": "Europe/Berlin", "cutoff": "15:00"}
+        assert client.put("/warehouses/LEJ/dispatch", json=dispatch).status_code == 200
+        items = [{"sku": "CHAIR-ASH-M", "quantity": 6}, {"sku": "LAMP-BRASS", "quantity": 3}]
+        order = {"items": items, "currency": "EUR", "destination": "DE-SOUTH"}
+        assert client.post("/orders", json=order).status_code == 201
+
+        response = client.get("/orders/ord-000002/shipping-plan")
+
+        assert response.status_code == 200
+        assert [(plan["warehouse_code"], plan["items"], plan["cost"]) for plan in response.json()] == [
+            ("BER", [{"sku": "LAMP-BRASS", "quantity": 3}], money("14.40")),
+            ("HAM", [{"sku": "CHAIR-ASH-M", "quantity": 6}], money("45.30")),
+        ]
 
     def test_post_shipment_moves_the_order_to_partially_shipped_and_shows_shipped_parts(
         self, client: TestClient

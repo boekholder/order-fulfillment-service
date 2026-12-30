@@ -12,6 +12,7 @@ from order_fulfillment.services.orders import OrderService
 from order_fulfillment.services.payments import PaymentService
 from order_fulfillment.services.reporting import ReportingService
 from order_fulfillment.services.shipments import ShipmentService
+from order_fulfillment.services.shipping import ShippingService
 from tests.services.orders_support import order_shop
 from tests.services.pricing_support import discount
 
@@ -29,6 +30,7 @@ class ReportingShop:
     orders: OrderService
     payments: PaymentService
     shipments: ShipmentService
+    shipping: ShippingService
     reporting: ReportingService
 
 
@@ -133,4 +135,4 @@ def reporting_shop(connection: sqlite3.Connection, clock: FixedClock) -> Reporti
 
     clock.set(utc(6, 8))
     reporting = ReportingService(connection, shop.catalog)
-    return ReportingShop(orders, payments, shipments, reporting)
+    return ReportingShop(orders, payments, shipments, shop.shipping, reporting)

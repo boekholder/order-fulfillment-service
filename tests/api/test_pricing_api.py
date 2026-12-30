@@ -204,6 +204,28 @@ class TestDiscountEndpoints:
         assert created.json() == expected
         assert priced.get("/discounts/OAK-3").json() == expected
 
+    def test_post_discount_accepts_one_hundred_percent(self, priced: TestClient) -> None:
+        body = {
+            "code": "LAMP-FREE",
+            "name": "Free lamp",
+            "scope": "ITEM",
+            "kind": "PERCENTAGE",
+            "target": "LAMP-BRASS",
+            "percent_bp": 10000,
+            "valid_from": SINCE,
+        }
+
+        created = priced.post("/discounts", json=body)
+
+        assert (created.status_code, created.json()["percent_bp"]) == (201, 10000)
+        line = quote(priced, items=[{"sku": "LAMP-BRASS", "quantity": 2}], currency="EUR")["lines"][0]
+        assert (line["subtotal"], line["net"], line["tax"], line["gross"]) == (
+            money("25.80"),
+            money("0.00"),
+            money("0.00"),
+            money("0.00"),
+        )
+
     def test_post_discount_returns_409_when_code_exists(self, priced: TestClient) -> None:
         priced.post("/discounts", json=ORDER_RULE)
 

@@ -190,6 +190,24 @@ class TestRefund:
         assert (response.status_code, response.json()["error"]) == (409, "refund_exceeds_refundable")
         assert client.get("/payments/pay-000001").json()["refunds"] == []
 
+    def test_post_refund_of_the_whole_rest_marks_payment_refunded(self, client: TestClient) -> None:
+        refund(client, money("50.00"))
+
+        response = refund(client, money("155.75"), key="key-r2")
+
+        assert response.status_code == 201
+        body = response.json()
+        assert (body["status"], body["refunded"], body["refundable"]) == ("REFUNDED", money("205.75"), money("0.00"))
+        assert [r["amount"] for r in body["refunds"]] == [money("50.00"), money("155.75")]
+
+    def test_post_refund_refunds_exactly_the_amount_sent(self, client: TestClient) -> None:
+        response = refund(client, money("0.29"))
+
+        assert response.status_code == 201
+        body = response.json()
+        assert (body["refunded"], body["refundable"]) == (money("0.29"), money("205.46"))
+        assert body["refunds"][0]["amount"] == money("0.29")
+
     def test_post_refund_returns_422_when_reason_is_unknown(self, client: TestClient) -> None:
         response = refund(client, money("10.00"), reason="BECAUSE")
 

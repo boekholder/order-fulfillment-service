@@ -47,6 +47,17 @@ class TestAllocationExamples:
             ReservationLine("TABLE", "MIX", 3),
         ]
 
+    def test_allocate_judges_each_next_warehouse_by_what_is_still_missing(self) -> None:
+        candidates = [
+            wh("BER", 1, CHAIR=2),
+            wh("HAM", 2, CHAIR=1, LAMP=1),
+            wh("MUC", 3, LAMP=2),
+        ]
+
+        lines = allocate({"CHAIR": 2, "LAMP": 2}, candidates)
+
+        assert lines == [ReservationLine("CHAIR", "BER", 2), ReservationLine("LAMP", "MUC", 2)]
+
     def test_allocate_splits_sku_across_warehouses_when_no_single_one_has_enough(self) -> None:
         candidates = [wh("BER", 1, CHAIR=4), wh("HAM", 2, CHAIR=7), wh("MUC", 3, CHAIR=2)]
 
