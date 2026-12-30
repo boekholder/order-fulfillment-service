@@ -20,3 +20,8 @@ mutants/
 
 # Hypothesis example database
 .hypothesis/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
