@@ -17,3 +17,6 @@ wheels/
 CLAUDE.md
 # Mutation testing
 mutants/
+
+# Hypothesis example database
+.hypothesis/
